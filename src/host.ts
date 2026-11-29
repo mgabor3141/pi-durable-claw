@@ -14,7 +14,7 @@ import { promptUpdateTitle } from "./prompt-update-title.ts";
 import { statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { join } from "node:path";
-import { Hindsight, harnessMemoryHost, hindsightConfig, isChildThread } from "./hindsight.ts";
+import { Hindsight, hindsightConfig, isChildThread } from "./hindsight.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Registry } from "@earendil-works/pi-durable";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -240,9 +240,8 @@ async function main(): Promise<void> {
 			toolRegistry = registry;
 		},
 	});
-	// Recall reads a conversation's model context: what is in it is not recalled again.
 	// A child thread gets no memories and writes none (`hindsight.ts`); the bridge knows what a thread is to its parent.
-	memory?.attach(harnessMemoryHost(harness, (conversationId) => isChildThread(late.bridge?.threadOf(conversationId))));
+	memory?.attach({ childThread: (conversationId) => isChildThread(late.bridge?.threadOf(conversationId)) });
 	// Connect MCP servers before the T3 bridge accepts input, so the first prompt sees their tools.
 	await mcp.start();
 

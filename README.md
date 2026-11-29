@@ -434,45 +434,52 @@ does not (the log says so, and recalls say so until it answers).
 
 How it works (`src/hindsight.ts`):
 
-- **Recall.** The message that opens a context is searched for: a thread's first, the first after a compaction, or
-  the next one when that one got nothing (nothing new was found, or the search took too long), so a context where the
-  search finds nothing is searched again with each message until it does. The message can be from you, another thread
-  or the scheduler; a note or a child's report is not searched for. A child thread (one an agent started for a task)
-  gets no memories at all, whoever writes in it. The observations that come back are stored with the message as a
-  hidden `<memories>` block, through the bridge's `messageContext`. Observations are what Hindsight consolidates from
-  the facts it extracted: de-duplicated, each backed by its sources. Stored with the message, not added to each
-  request, so the prompt cache holds. Hindsight fills a 1,024-token budget with the best matches, and what is relevant
-  is its to say: claw asks it to drop the matches its decision model judges no help to the message (`rerank.prune`;
-  the best match always stays). Without a decision model set up for recall, Hindsight only ranks, and the budget is
-  filled with the best it has. claw then leaves out:
-  - one recalled for an earlier message and still in the model's context;
-  - one drawn only from turns still in the model's context.
+- **Recall.** The message that opens a context is searched for: one before which nothing in the model's context was
+  given memories. That is a thread's first message and the first after a compaction (unless the compaction kept a
+  message that still carries its memories), and the next one when that one got nothing: nothing was found, the search
+  took too long, or the message was too short to search with (under 5 characters: "ok"). The message can be from you,
+  another thread or the scheduler; a note or a child's report is not searched for. A child thread (one an agent
+  started for a task) gets no memories at all, whoever writes in it. After a compaction the search is for what the
+  conversation is about (the summary's goal) and then the message, since the first message after one is often a few
+  words. The observations that come back are stored with the message as a hidden `<memories>` block, through the
+  bridge's `messageContext`. Observations are what Hindsight consolidates from the facts it extracted: de-duplicated,
+  each backed by its sources. Stored with the message, not added to each request, so the prompt cache holds; and given
+  once a context, so nothing recalled has to be checked against what the context already holds. Hindsight fills a
+  1,024-token budget with the best matches, and what is relevant is its to say: claw asks it to drop the matches its
+  decision model judges no help to the message (`rerank.prune`; the best match always stays). Without a decision model
+  set up for recall, Hindsight only ranks, and the budget is filled with the best it has.
 
-  A later message gets no recall of its own; the agent calls `memory_recall` when it needs to. After a compaction,
-  what it removed from the context can be recalled again. T3 shows the block right after your message as a
-  `memory_recall` row (no tool ran): how many memories, and exactly what the model was given. The harness logs how
-  long each search took and what was left out. The bridge waits at most 10 seconds; a failed search becomes a line in
-  the block saying memory could not be searched.
+  A later message gets no recall of its own; the agent calls `memory_recall` when it needs to. T3 shows the block
+  right after your message as a `memory_recall` row (no tool ran): how many memories, and exactly what the model was
+  given. The harness logs how long each search took. The bridge waits at most 10 seconds; a failed search becomes a
+  line in the block saying memory could not be searched.
 - **Remembering.** The moment a run has answered, its thread is asked what in the latest turn is worth remembering
   weeks from now, one self-contained statement per line, or `NOTHING`, which is the usual answer. The ask is the
   request the agent would send next, to the same model with the same thinking level, session and options, with one
   more message: a system message where the model takes one mid-conversation (`compat.supportsMidConvoSystemMessages`),
   else a user message. Nothing is written to the thread, and a tool call there is turned down. The notes are stored as
-  the turn's document (the conversation and its entry range, which is how recall knows where a memory came from);
-  `NOTHING` stores nothing. A failure is logged, never fatal.
+  the turn's document (the conversation and its entry range, so a memory can be traced to its turn); `NOTHING` stores
+  nothing. A failure is logged, never fatal.
 
-  **This asks every thread's own model once more after every turn**, scheduled tasks included. Not a child thread (one
-  an agent started for a task, whoever writes in it later): there "the user" is another agent, and what the child
-  finds reaches memory through its report, in its parent's turn (Hindsight's own plugins leave subagent sessions out
-  the same way). The request starts exactly as the turn's last one did, so a provider's prompt cache (Anthropic's,
-  llama.cpp's, vLLM's) answers all of it but the ask; no history is cut or rewritten. A step still running when the
-  thread sends its next request is stopped, and one that fails is logged: either way its turns are asked about by the
-  next answer's step, stored as one document. A step is sent only right after an answer, and not when the provider's
-  cache is known not to hold the thread (`promptCache` in `models.json`; Anthropic's lifetimes otherwise), so memory
-  never reads a whole thread again. Turns not yet written when the harness stops are lost.
+  **This asks the thread's own model once more after every turn somebody asked for.** Not after a turn a scheduled
+  task started: what it produces is the job's output, not something you said or settled. And not in a child thread
+  (one an agent started for a task, whoever writes in it later): there "the user" is another agent, and what the child
+  finds reaches memory through its report, in its parent's turn. Hindsight's own plugins leave scheduled runs and
+  subagent sessions out the same way. The request starts exactly as the turn's last one did, so a provider's prompt
+  cache (Anthropic's, llama.cpp's, vLLM's) answers all of it but the ask; no history is cut or rewritten. A step still
+  running when the thread sends its next request is stopped, and one that fails is logged: either way its turns are
+  asked about by the next answer's step, stored as one document. A step is sent only right after an answer, and not
+  when the provider's cache is known not to hold the thread (`promptCache` in `models.json`; Anthropic's lifetimes
+  otherwise), so memory never reads a whole thread again. Turns not yet written when the harness stops are lost. The
+  harness logs what each step cost (`memory: notes stored for a turn`, `memory: nothing to remember from a turn`: its
+  time and its tokens, nearly all of which should be `cacheRead`).
 - **Undo** does not reach memory: the notes of turns that were taken back stay ("Undo and redo" below).
-- **Tools** for scripts: `memory_recall` (observations, as the recall that opens a context), `memory_reflect` and the
-  `memory_pages_*` page tools, listed in the codemode catalog.
+- **Tools** for scripts, listed in the codemode catalog: `memory_recall` (observations, pruned, as the recall that
+  opens a context), `memory_reflect`, the `memory_pages_*` page tools, and `memory_retain`, with which the agent
+  stores something itself. Its line in the catalog says when: to correct a memory that proved wrong or out of date
+  (the `<memories>` block says so too), and for what is worth keeping from a turn that writes no notes, a scheduled
+  task's or a child thread's. Anything else is in the notes already, and storing it by hand would store it twice; the
+  memory step in turn leaves out what the agent stored itself.
 
 What Hindsight does with it (the model it calls to extract facts, the embedding model, its database) is your
 deployment's configuration. Choose the embedding model before storing anything: changing it later re-embeds every

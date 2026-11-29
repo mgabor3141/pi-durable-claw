@@ -13,7 +13,7 @@ import { str } from "@earendil-works/pi-schema";
 import { afterEach, expect, it } from "vitest";
 import { fixedPromptExtension } from "../src/fixed-prompt.ts";
 import { HARNESS_SETTINGS } from "../src/harness.ts";
-import { Hindsight, harnessMemoryHost } from "../src/hindsight.ts";
+import { Hindsight } from "../src/hindsight.ts";
 import { preambleExtension } from "../src/preamble.ts";
 import { object } from "../src/schema.ts";
 import { type Answer, PrefixEngine, type Request } from "./fixtures/prefix-engine.ts";
@@ -70,7 +70,6 @@ async function setup(options: Setup = {}) {
 	for (const extension of [fixedPromptExtension({ models: runtime as never }), preambleExtension(), defineExtension({ name: "tools", tools: [note] }), memory.extension()]) registry.install(extension);
 	const harness = await Harness.open(await openNodeSqliteStorage(join(dir, "durable.db")), { models: runtime as never, registry, env: () => new NodeExecutionEnv({ cwd: dir }), settings: HARNESS_SETTINGS, ...(options.clockAheadMs === undefined ? {} : { now: () => Date.now() + options.clockAheadMs! }) }, ctx);
 	cleanups.push(() => harness.close(ctx));
-	memory.attach(harnessMemoryHost(harness));
 	const thread = await harness.root(ctx, { agent: { model: { provider: "local", modelId: "engine" }, thinkingLevel: "high" } } as never);
 	const turn = async (text: string) => {
 		await thread.submit({ type: "input", content: text }, ctx);

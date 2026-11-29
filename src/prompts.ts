@@ -360,7 +360,7 @@ export const BROWSER_CLOSED_NOTE = "Browser session closed.";
 export function memoriesBlock(lines: readonly string[]): string {
 	return [
 		"<memories>",
-		"Recalled from long-term memory for this message. They may be out of date or not apply; the conversation wins where they disagree.",
+		"Recalled from long-term memory for this message. They may be out of date or not apply; the conversation wins where they disagree. When one proves wrong or out of date, store the correction with tools.memory_retain.",
 		...lines,
 		"</memories>",
 	].join("\n");
@@ -387,6 +387,7 @@ export function memoryNotesPrompt(turnStart: string, turns = 1): string {
 		"",
 		"Leave out:",
 		"- what is in a <memories> block: it is already saved;",
+		"- what you stored yourself with memory_retain: it is already saved;",
 		`- what earlier turns already said: use them only to understand ${turns === 1 ? "the latest one" : "the latest ones"};`,
 		"- progress, status and results that only mattered while the work went on (test runs, commit ids, step-by-step reports);",
 		"- questions, requests, permission asks or decisions still waiting for an answer;",
@@ -428,5 +429,10 @@ export const MEMORY_PAGES_DELETE_DESCRIPTION =
 
 export const MEMORY_RECALL_DESCRIPTION =
 	"Search long-term memory for what is known from earlier conversations: facts about the user, their preferences, decisions and past work. Memories arrive automatically with a thread's first message and with the first message after a compaction (<memories>), except in a child thread (one another agent started for a task); other messages do not get them, so search when you need something from earlier. Returns the memories, newest knowledge first, each with the date it was learned.";
+export const MEMORY_RETAIN_DESCRIPTION =
+	"Store a correction of a memory, or something worth keeping from a turn that is not remembered automatically (a scheduled task's run, a child thread); other turns need no call. What is said and settled in those other turns is written to long-term memory after each answer without you, so storing it here as well stores it twice: when the user asks you to remember something, it is enough to say it is noted. Use this when a memory you were given or recalled proved wrong or out of date: say what was remembered, what is true now and how you know, and what is recalled later is revised. And use it in a scheduled task's run or a child thread, which write nothing to memory by themselves, for the little that will be needed again. Write plain statements, one per line, each making sense on its own and saying who or what it is about.";
+/** Hindsight's `context` for what the agent stores itself. */
+export const MEMORY_RETAIN_CONTEXT =
+	'Statements a personal agent stored on purpose: a correction of something it remembered wrong or out of date, which replaces what was remembered before, or something worth remembering. "The user" is the person the agent works for; "the agent" is the assistant itself.';
 export const MEMORY_REFLECT_DESCRIPTION =
 	"Ask long-term memory a question that needs reasoning over everything it holds, such as what the user would likely want or how something changed over time. Slower than memory_recall; returns an answer, not the memories.";
