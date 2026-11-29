@@ -41,6 +41,8 @@ export class DomainLedger {
 	readonly #entries = new Map<string, DomainEntry>();
 	#flushTimer: NodeJS.Timeout | undefined;
 	#writing: Promise<void> = Promise.resolve();
+	/** The event log's writes, one after another: its lines are in the order the attempts were recorded. */
+	#logging: Promise<void> = Promise.resolve();
 
 	constructor(statePath: string, eventsPath: string, now: () => number = Date.now) {
 		this.#statePath = statePath;
@@ -105,7 +107,8 @@ export class DomainLedger {
 		if (typeof meta.status === "number" && meta.status > 0) entry.lastStatus = meta.status;
 		this.#entries.set(domain, entry);
 		const line = JSON.stringify({ at: new Date(now).toISOString(), domain, outcome, ...(entry.until > 0 ? { until: new Date(entry.until).toISOString() } : {}), ...meta });
-		void mkdir(dirname(this.#eventsPath), { recursive: true })
+		this.#logging = this.#logging
+			.then(() => mkdir(dirname(this.#eventsPath), { recursive: true }))
 			.then(() => appendFile(this.#eventsPath, `${line}\n`))
 			.catch(() => undefined);
 		this.#scheduleFlush();
@@ -127,13 +130,18 @@ export class DomainLedger {
 		this.#flushTimer.unref();
 	}
 
-	/** Write the state now (atomically). Entries with nothing left to remember are dropped. */
+	/**
+	 * Write the state now (atomically), once the event lines recorded so far are in the log. Entries with nothing left
+	 * to remember are dropped.
+	 */
 	flush(): Promise<void> {
 		if (this.#flushTimer !== undefined) {
 			clearTimeout(this.#flushTimer);
 			this.#flushTimer = undefined;
 		}
+		const logged = this.#logging;
 		this.#writing = this.#writing.then(async () => {
+			await logged;
 			const now = this.#now();
 			const kept = [...this.#entries].filter(([, entry]) => entry.until > now || entry.blocks > 0 || entry.errors > 0);
 			await mkdir(dirname(this.#statePath), { recursive: true });

@@ -277,8 +277,7 @@ describe("a thread's browser pages", () => {
 			return provider(conversationId, url);
 		});
 		await expect(sessions.open(THREAD, { url: "https://slow.example/" })).rejects.toThrow("T3 preview browser open timed out after 30 ms");
-		await new Promise((resolve) => setTimeout(resolve, 100));
-		expect(bridge.tabs.map((tab) => tab.closes)).toEqual([1]);
+		await expect.poll(() => bridge.tabs.map((tab) => tab.closes)).toEqual([1]);
 		// Its place under the limit is free again.
 		sessions.useShared(provider);
 		await sessions.open(THREAD, { url: "https://fast.example/" });

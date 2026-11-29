@@ -19,7 +19,9 @@ describe("the per-site ledger", () => {
 	});
 
 	afterEach(async () => {
-		await rm(dir, { recursive: true, force: true });
+		// The log is written behind each record: let it finish before its folder goes.
+		await ledger.flush();
+		await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 	});
 
 	it("leaves a blocked site alone for a day, then two, four, and at most fourteen", () => {
@@ -75,12 +77,20 @@ describe("the per-site ledger", () => {
 		await reopened.load();
 		expect(reopened.check("hermes.com")).toMatchObject({ allowed: false, last: "challenge" });
 
-		await new Promise((resolve) => setTimeout(resolve, 50));
+		// The flush above waited for the log: the lines are there, in the order the attempts were recorded.
 		const lines = (await readFile(join(dir, "events", "fetch.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
 		expect(lines).toEqual([
 			{ at: "2026-11-23T12:00:00.000Z", domain: "hermes.com", outcome: "challenge", until: "2026-11-24T12:00:00.000Z", vendor: "datadome", config: "test" },
 			{ at: "2026-11-23T12:00:00.000Z", domain: "example.com", outcome: "ok", chars: 1234 },
 		]);
+	});
+
+	it("logs attempts in the order they were recorded, however fast they come", async () => {
+		const domains = Array.from({ length: 60 }, (_, index) => `site${String(index)}.example`);
+		for (const domain of domains) ledger.record(domain, "ok");
+		await ledger.flush();
+		const logged = (await readFile(join(dir, "events", "fetch.jsonl"), "utf8")).trim().split("\n").map((line) => (JSON.parse(line) as { domain: string }).domain);
+		expect(logged).toEqual(domains);
 	});
 
 	it("clear forgets a site; a missing or torn state file is an empty ledger", async () => {

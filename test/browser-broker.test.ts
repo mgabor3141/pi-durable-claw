@@ -96,7 +96,7 @@ describe("broker parts", () => {
 		expect(attempts).toBe(2);
 		await broker.close();
 		await expect(broker.browser()).rejects.toThrow("closed");
-		await rm(dir, { recursive: true, force: true });
+		await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 	});
 
 	it("never fetches a private address, and does not count it against anything", async () => {
@@ -116,7 +116,7 @@ describe("broker parts", () => {
 		}
 		expect(attempts).toBe(0);
 		await broker.close();
-		await rm(dir, { recursive: true, force: true });
+		await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 	});
 });
 
@@ -232,7 +232,7 @@ describe.skipIf(CHROMIUM === undefined)("the broker on a real Chromium", () => {
 
 	afterEach(async () => {
 		await disconnect(broker);
-		await rm(dir, { recursive: true, force: true });
+		await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 	});
 
 	it("is one connection: the preview's browser and context are the broker's, the profile is contexts()[0]", async () => {
@@ -247,8 +247,7 @@ describe.skipIf(CHROMIUM === undefined)("the broker on a real Chromium", () => {
 		// Its requests are watched from before it loads anything, for the browser tools' reads.
 		expect(watchPage(page).sawLoad()).toBe(true);
 		await page.close();
-		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect((await broker.health()).leases).toEqual({ preview: 0, fetch: 0 });
+		await expect.poll(async () => (await broker.health()).leases).toEqual({ preview: 0, fetch: 0 });
 
 		// The preview's "restart" is a check first: a browser that answers is kept, with everything in it.
 		await source.restart!("page crashed");
@@ -271,9 +270,9 @@ describe.skipIf(CHROMIUM === undefined)("the broker on a real Chromium", () => {
 		expect(result.ok && result.html).toContain("<p>hello world</p>");
 		expect(browser.contexts()).toHaveLength(contextsBefore);
 		expect((await broker.health()).leases).toEqual({ preview: 0, fetch: 0 });
-		await new Promise((resolve) => setTimeout(resolve, 50));
-		const events = (await readFile(options.eventsPath, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
-		expect(events).toEqual([expect.objectContaining({ domain: "alpha.test", outcome: "ok", status: 200, chars: 11, config: "test" })]);
+		// The log is written behind the answer.
+		const events = async () => (await readFile(options.eventsPath, "utf8").catch(() => "")).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Record<string, unknown>);
+		await expect.poll(events).toEqual([expect.objectContaining({ domain: "alpha.test", outcome: "ok", status: 200, chars: 11, config: "test" })]);
 	});
 
 	it("a fetch tab never sees the profile's cookies", async () => {
@@ -344,7 +343,7 @@ describe.skipIf(CHROMIUM === undefined)("the broker on a real Chromium", () => {
 		broker = new BrowserBroker({ ...options, fetchConcurrency: 1, queueWaitMs: 300 });
 		await broker.start();
 		const slow = broker.fetchPage(site("one", "/slow"), { timeoutMs: 2_000 });
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		await expect.poll(async () => (await broker.health()).fetchSlotsFree).toBe(0);
 		expect(await broker.fetchPage(site("one", "/ok"))).toMatchObject({ ok: false, outcome: "domain-busy" });
 		expect(await broker.fetchPage(site("two", "/ok"))).toMatchObject({ ok: false, outcome: "busy" });
 		expect((await broker.health()).fetchSlotsFree).toBe(0);
@@ -399,6 +398,6 @@ describe.skipIf(CHROMIUM === undefined)("the broker letting go of its browser", 
 		await expect(broker.browser()).rejects.toThrow("could not connect");
 		await broker.close();
 		await own.stop();
-		await rm(dir, { recursive: true, force: true });
+		await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 	});
 });
