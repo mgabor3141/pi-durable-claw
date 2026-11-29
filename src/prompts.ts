@@ -416,7 +416,7 @@ export function memoryNotesPrompt(turnStart: string, turns = 1): string {
 		"",
 		'Write one statement per line. Each must make sense on its own, without this conversation, and say who it is about ("The user ...", "The agent ...").',
 		"",
-		"Most turns hold nothing worth remembering, routine scheduled tasks especially. Then answer with exactly: NOTHING",
+		"Most turns hold nothing worth remembering. Then answer with exactly: NOTHING",
 		"",
 		"Answer in text. No tools are available in this step.",
 	].join("\n");
@@ -447,9 +447,14 @@ export const MEMORY_PAGES_UPDATE_DESCRIPTION =
 	"Rename or move a page or folder, or change a page's question. Changing the question rebuilds the page from memory: sharpen one that turned out too wide, or that drifted from what the page is for. Move pages that belong together under one folder.";
 export const MEMORY_PAGES_DELETE_DESCRIPTION =
 	"Delete a page or folder and its whole subtree. Only the page goes: the memories it was written from stay, and the same question makes it again. Delete a page that doubles another, or that nobody will need again.";
+/** With a new page's id: Hindsight writes the page after it has answered, and only from what memory holds by then. */
+export const MEMORY_PAGE_CREATED_NOTE =
+	'Memory writes the page in the background: until that is done, reading it gives "No content yet." It is written from what memory holds, so what was first said in this turn appears on it once that is in memory.';
+/** With a page whose question changed: it is written again the same way, and shows its old text meanwhile. */
+export const MEMORY_PAGE_REWRITTEN_NOTE = "Memory rewrites the page for the new question in the background: until that is done, it shows the text it had.";
 
 export const MEMORY_RECALL_DESCRIPTION =
-	"Search long-term memory for what is known from earlier conversations: facts about the user, their preferences, decisions and past work. Memories arrive automatically with a thread's first message and with the first message after a compaction (<memories>), except in a child thread (one another agent started for a task); other messages do not get them, so search when you need something from earlier. Returns the memories, newest knowledge first, each with the date it was learned.";
+	"Search long-term memory for what is known from earlier conversations: facts about the user, their preferences, decisions and past work. Memories arrive automatically with a thread's first message and with the first message after a compaction (<memories>), except in a child thread (one another agent started for a task); other messages do not get them, so search when you need something from earlier. Returns the memories, most relevant first, each with its date.";
 export const MEMORY_RETAIN_DESCRIPTION =
 	"Store a correction of a memory, or something worth keeping from a turn that is not remembered automatically (a scheduled task's run, a child thread); other turns need no call. What is said and settled in those other turns is written to long-term memory after each answer without you, so storing it here as well stores it twice: when the user asks you to remember something, it is enough to say it is noted. Use this when a memory you were given or recalled proved wrong or out of date: say what was remembered, what is true now and how you know, and what is recalled later is revised. And use it in a scheduled task's run or a child thread, which write nothing to memory by themselves, for the little that will be needed again. Write plain statements, one per line, each making sense on its own and saying who or what it is about.";
 /** Hindsight's `context` for what the agent stores itself. */

@@ -493,7 +493,12 @@ How it works (`src/hindsight.ts`):
   when a topic will come up again (a project, a person, a standing arrangement), sharpens a question that drifted, and
   deletes a page that doubles another, which loses nothing, since the memories stay. A page gets a name, a question
   and a folder. Not Hindsight's tags, which would leave it empty (a tagged page is written only from memories carrying
-  those tags, and nothing stored here carries any), and not a size.
+  those tags, and nothing stored here carries any), and not a size. The tools answer with what a tool can be called
+  with: a node's id, kind and name, and a page's question. Not Hindsight's whole record of a node (its refresh
+  settings, the backing model, tags, timestamps), which is several times the size for every page of a listing.
+  Hindsight writes a page in the background, so creating one answers with its id and a note that reading it gives
+  nothing yet, and that what was first said in this turn appears on it once memory holds it; changing a page's
+  question says the same of the rewrite.
 
 What Hindsight does with it (the model it calls to extract facts, the embedding model, its database) is your
 deployment's configuration. Choose the embedding model before storing anything: changing it later re-embeds every

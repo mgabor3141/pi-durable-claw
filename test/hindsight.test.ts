@@ -301,7 +301,23 @@ it("a turn a scheduled task started writes no notes; the next turn somebody aske
 	expect(asked).toHaveLength(1);
 	expect(asked[0]).toContain("Look at the latest turn of the conversation above");
 	expect(asked[0]).toContain("Send the digest at eight from now on.");
+	// The ask says nothing of scheduled tasks: their turns are never asked about.
+	expect(asked[0]).toContain("Most turns hold nothing worth remembering. Then answer with exactly: NOTHING");
+	expect(asked[0]).not.toContain("scheduled");
 	expect(server.seen.map((request) => request.path)).toEqual(["/v1/default/banks/b/memories"]);
+});
+
+it("the memory step is told which turn by the start of its first message, cut never through a pair", { timeout: 60_000 }, async () => {
+	const memory = new Hindsight({ url: "http://unused", bank: "b" }, log().log);
+	const { conversation, faux } = await harnessWith([memory.extension()]);
+	const asked: string[] = [];
+	faux.setResponses([fauxAssistantMessage("Noted."), (context) => (asked.push((context.messages.at(-1) as { content: { text: string }[] }).content[0]!.text), fauxAssistantMessage("NOTHING"))]);
+	// The 120th character is the first half of a pair: half of one is not text a provider has to take.
+	await conversation.submit({ type: "input", content: `${"a".repeat(119)}\u{1f600} and so on, for a long time.` }, ctx);
+	await conversation.waitForIdle(ctx);
+	await memory.settled();
+	expect(asked).toHaveLength(1);
+	expect(asked[0]).toContain(`from the message that begins "${"a".repeat(119)}" to the end`);
 });
 
 it("after each turn, the thread is asked what to remember, nothing written to it; the notes, or nothing, are stored as the turn's document", { timeout: 60_000 }, async () => {
@@ -390,32 +406,76 @@ it("after each turn, the thread is asked what to remember, nothing written to it
 });
 
 it("the page tools list, search, read, create and change pages: a name, a question and a place, no tags and no budget", async () => {
+	// A node as Hindsight gives it: most of it is nothing a tool here takes.
+	const node = (id: string, kind: "folder" | "page", name: string, more: Record<string, unknown> = {}) => ({
+		id,
+		kind,
+		name,
+		parent_id: null,
+		mental_model_id: kind === "page" ? `mm-${id}` : null,
+		managed: false,
+		description: null,
+		tags: [],
+		timestamp: "2026-11-30T10:00:00+00:00",
+		is_stale: kind === "page" ? false : null,
+		last_refresh_failed_at: null,
+		trigger: kind === "page" ? { budget: null, mode: "delta", refresh_after_consolidation: true, refresh_cron: null, fact_types: ["observation"], exclude_mental_models: true } : null,
+		children: [],
+		...more,
+	});
+	const tree = { roots: [node("f", "folder", "People", { children: [node("p", "page", "Profile", { parent_id: "f", description: "Who is Gábor?" })] }), node("e", "folder", "Empty")] };
 	const server = await fakeHindsight({
-		"/knowledge-base/tree": () => ({ json: { nodes: [{ id: "p", name: "Profile" }] } }),
-		"/knowledge-base/search": () => ({ json: { results: [{ id: "p", name: "Profile", score: 1 }], total: 1 } }),
+		"/knowledge-base/tree": () => ({ json: tree }),
+		"/knowledge-base/search": () => ({ json: { results: [{ id: "p", name: "Profile", mental_model_id: "mm-p", source_query: "Who is Gábor?", snippet: "Gábor.", score: 1, updated_at: "2026-11-30T10:00:00+00:00" }], total: 1 } }),
 		"/knowledge-base/pages/p": () => ({ json: { id: "p", name: "Profile", markdown: "# Profile\n\nGábor." } }),
-		"/knowledge-base/pages": () => ({ json: { page_id: "p2", mental_model_id: "m2" } }),
-		"/knowledge-base/nodes/p2": () => ({ json: { id: "p2", name: "Gábor" } }),
+		"/knowledge-base/pages": () => ({ json: { page_id: "p2", mental_model_id: "m2", operation_id: "o2" } }),
+		"/knowledge-base/folders": () => ({ json: node("f2", "folder", "Projects") }),
+		"/knowledge-base/nodes/p2": (seen) => ({ json: node("p2", "page", seen.body.name as string, { description: "Who is Gábor, and what does he work on?" }) }),
 	});
 	const memory = new Hindsight({ url: server.url, bank: "b" }, log().log);
 	const tool = (name: string) => memory.tools().find((candidate) => candidate.name === name)!;
 	const run = async (name: string, args: unknown) => ((await tool(name).execute(args as never, {} as never, ctx)) as { output: { text: string }[] }).output[0]!.text;
-	expect(await run("memory_pages_list", {})).toContain("Profile");
-	expect(await run("memory_pages_search", { query: "profile" })).toContain("Profile");
+	const answer = async (name: string, args: unknown) => JSON.parse(await run(name, args)) as unknown;
+	// A node is answered with what a tool can be called with, and a page's question under the name the tools take it
+	// by. Not Hindsight's whole record of it, which is several times the size for every page of a listing.
+	const listed = await run("memory_pages_list", {});
+	expect(JSON.parse(listed)).toEqual({
+		roots: [
+			{ id: "f", kind: "folder", name: "People", children: [{ id: "p", kind: "page", name: "Profile", sourceQuery: "Who is Gábor?" }] },
+			{ id: "e", kind: "folder", name: "Empty", children: [] },
+		],
+	});
+	expect(listed.length).toBeLessThan(JSON.stringify(tree, null, 2).length / 3);
+	expect(await answer("memory_pages_search", { query: "profile" })).toEqual({ results: [{ id: "p", name: "Profile", sourceQuery: "Who is Gábor?", snippet: "Gábor." }] });
 	expect(await run("memory_pages_read", { pageId: "p" })).toBe("# Profile\n\nGábor.");
 	// A page with tags is written only from memories carrying all of them, and nothing stored here carries any: the
 	// tools offer none, and none reach Hindsight even from a script that passes them. The same for a page's budget.
-	expect(await run("memory_pages_create", { name: "Profile", sourceQuery: "Who is Gábor?", tags: ["people"], maxTokens: 4_096 })).toContain("p2");
-	expect(await run("memory_pages_update", { nodeId: "p2", name: "Gábor", sourceQuery: "Who is Gábor, and what does he work on?", tags: ["people"], maxTokens: 4_096 })).toContain("p2");
+	// Hindsight writes a new page after it has answered, so the answer says why reading it back gives nothing yet.
+	expect(await answer("memory_pages_create", { name: "Profile", sourceQuery: "Who is Gábor?", tags: ["people"], maxTokens: 4_096 })).toEqual({
+		id: "p2",
+		note: 'Memory writes the page in the background: until that is done, reading it gives "No content yet." It is written from what memory holds, so what was first said in this turn appears on it once that is in memory.',
+	});
+	expect(await answer("memory_pages_create_folder", { name: "Projects" })).toEqual({ id: "f2", kind: "folder", name: "Projects" });
+	// A changed question is answered in the background too; a rename alone rewrites nothing.
+	expect(await answer("memory_pages_update", { nodeId: "p2", name: "Gábor", sourceQuery: "Who is Gábor, and what does he work on?", tags: ["people"], maxTokens: 4_096 })).toEqual({
+		id: "p2",
+		kind: "page",
+		name: "Gábor",
+		sourceQuery: "Who is Gábor, and what does he work on?",
+		note: "Memory rewrites the page for the new question in the background: until that is done, it shows the text it had.",
+	});
+	expect(await answer("memory_pages_update", { nodeId: "p2", name: "Owner" })).toEqual({ id: "p2", kind: "page", name: "Owner", sourceQuery: "Who is Gábor, and what does he work on?" });
 	expect(server.seen.map((request) => [request.method, request.path.split("?")[0]])).toEqual([
 		["GET", "/v1/default/banks/b/knowledge-base/tree"],
 		["GET", "/v1/default/banks/b/knowledge-base/search"],
 		["GET", "/v1/default/banks/b/knowledge-base/pages/p"],
 		["POST", "/v1/default/banks/b/knowledge-base/pages"],
+		["POST", "/v1/default/banks/b/knowledge-base/folders"],
+		["PATCH", "/v1/default/banks/b/knowledge-base/nodes/p2"],
 		["PATCH", "/v1/default/banks/b/knowledge-base/nodes/p2"],
 	]);
 	expect(server.seen[3]!.body).toEqual({ name: "Profile", source_query: "Who is Gábor?" });
-	expect(server.seen[4]!.body).toEqual({ name: "Gábor", source_query: "Who is Gábor, and what does he work on?" });
+	expect(server.seen[5]!.body).toEqual({ name: "Gábor", source_query: "Who is Gábor, and what does he work on?" });
 	const offered = (name: string) => Object.keys((tool(name).parameters as { properties: object }).properties).sort();
 	expect(offered("memory_pages_create")).toEqual(["name", "parentId", "sourceQuery"]);
 	expect(offered("memory_pages_update")).toEqual(["name", "nodeId", "parentId", "sourceQuery"]);
@@ -479,6 +539,8 @@ it("the tools recall and reflect in the configured bank", async () => {
 	const tool = (name: string) => memory.tools().find((candidate) => candidate.name === name)!;
 	const run = async (name: string, args: unknown) => ((await tool(name).execute(args as never, {} as never, ctx)) as { output: { text: string }[] }).output[0]!.text;
 	expect(await run("memory_recall", { query: "drinks" })).toBe("- [2026-11-01] Likes tea.");
+	// Hindsight orders what it returns by how much it helps the query, not by age: the first line is not the latest word.
+	expect(tool("memory_recall").description.endsWith(" Returns the memories, most relevant first, each with its date.")).toBe(true);
 	expect(await run("memory_reflect", { query: "What would they drink?" })).toBe("Probably tea.");
 	expect(server.seen.map((request) => request.path)).toEqual(["/v1/default/banks/b/memories/recall", "/v1/default/banks/b/reflect"]);
 	// The tool searches observations only, and asks Hindsight to drop what is no help, as the recall that opens a context does.

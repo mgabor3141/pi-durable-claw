@@ -39,7 +39,7 @@ import { defineExtension, defineTool, GenerationTask, hook, ProviderDoc, type Co
 import { HindsightClient } from "@vectorize-io/hindsight-client";
 import { scheduledTaskOf, type MessageContextAnswer, type MessageContextRequest, type ThreadOrigin } from "@mgabor3141/pi-durable-t3";
 import { int, opt, str } from "@earendil-works/pi-schema";
-import { MEMORY_NOTES_CONTEXT, MEMORY_NOTES_NO_TOOLS, MEMORY_RETAIN_CONTEXT, MEMORY_RETAIN_DESCRIPTION, MEMORY_PAGES_CREATE_DESCRIPTION, MEMORY_PAGES_CREATE_FOLDER_DESCRIPTION, MEMORY_PAGES_DELETE_DESCRIPTION, MEMORY_PAGES_LIST_DESCRIPTION, MEMORY_PAGES_READ_DESCRIPTION, MEMORY_PAGES_SEARCH_DESCRIPTION, MEMORY_PAGES_UPDATE_DESCRIPTION, MEMORY_RECALL_DESCRIPTION, MEMORY_REFLECT_DESCRIPTION, memoriesBlock, memoriesUnavailable, memoryNotesPrompt } from "./prompts.ts";
+import { MEMORY_NOTES_CONTEXT, MEMORY_NOTES_NO_TOOLS, MEMORY_PAGE_CREATED_NOTE, MEMORY_PAGE_REWRITTEN_NOTE, MEMORY_RETAIN_CONTEXT, MEMORY_RETAIN_DESCRIPTION, MEMORY_PAGES_CREATE_DESCRIPTION, MEMORY_PAGES_CREATE_FOLDER_DESCRIPTION, MEMORY_PAGES_DELETE_DESCRIPTION, MEMORY_PAGES_LIST_DESCRIPTION, MEMORY_PAGES_READ_DESCRIPTION, MEMORY_PAGES_SEARCH_DESCRIPTION, MEMORY_PAGES_UPDATE_DESCRIPTION, MEMORY_RECALL_DESCRIPTION, MEMORY_REFLECT_DESCRIPTION, memoriesBlock, memoriesUnavailable, memoryNotesPrompt } from "./prompts.ts";
 import { askMessage, requestMessages, requestPayload } from "./on-conversation.ts";
 import { answeredOf, cacheHolds } from "./prompt-cache.ts";
 import { object } from "./schema.ts";
@@ -78,6 +78,8 @@ const recallOptions = () => ({ types: ["observation"], budget: "mid" as const, r
 const PAGES_LISTED_MAX = 50;
 /** How long the block waits for the wiki's pages: without them it goes on with the memories alone. */
 const PAGES_TIMEOUT_MS = 3_000;
+/** How much of a turn's first message the memory step is given to find the turn by. */
+const TURN_START_MAX_CHARS = 120;
 /** Tool calls the memory step may answer before it gives up on the turn. */
 const NOTES_MAX_TOOL_ROUNDS = 2;
 /** How long one memory step may take to write its notes, waiting for the provider included. */
@@ -178,13 +180,35 @@ function turnStart(entries: readonly EntryRecord[]): { text: string; at?: number
 		const message = entry.model?.[0];
 		if (message?.role !== "user") continue;
 		const text = visibleText(message).replace(/\s+/gu, " ");
-		if (text !== "") return { text: text.length > 120 ? `${text.slice(0, 120)}` : text, at: message.timestamp };
+		if (text !== "") return { text: cut(text, TURN_START_MAX_CHARS), at: message.timestamp };
 	}
 	return undefined;
 }
 
 function signalWithin(ms: number, signal?: AbortSignal): AbortSignal {
 	return signal === undefined ? AbortSignal.timeout(ms) : AbortSignal.any([AbortSignal.timeout(ms), signal]);
+}
+
+/** For a tool's request to Hindsight: it stops when the call does. */
+const stoppedWith = (context: Context): { signal?: AbortSignal } => (context.abortSignal === undefined ? {} : { signal: context.abortSignal });
+
+/** A node of Hindsight's page tree, as far as it is read here. A page's question is its `description` there. */
+type WikiNode = { readonly id: string; readonly kind: string; readonly name: string; readonly description?: string | null; readonly children?: readonly WikiNode[] | null };
+
+/**
+ * A node as the page tools answer with it: its id, kind and name, a page's question under the name the tools take it
+ * by (`sourceQuery`), and in the tree a folder's children. Not the rest of Hindsight's record (the refresh settings,
+ * the backing model's id, tags, timestamps): no tool here takes any of it, and it is several times the size, for
+ * every page of every listing.
+ */
+function nodeShown(node: WikiNode, tree: boolean): Record<string, unknown> {
+	return {
+		id: node.id,
+		kind: node.kind,
+		name: node.name,
+		...(typeof node.description === "string" ? { sourceQuery: node.description } : {}),
+		...(tree && node.kind === "folder" ? { children: (node.children ?? []).map((child) => nodeShown(child, true)) } : {}),
+	};
 }
 
 /** The turns a thread's next memory step asks about: from `first`, the oldest not yet stored, `turns` runs. */
@@ -231,7 +255,7 @@ export class Hindsight {
 		this.#client = client ?? new HindsightClient({ baseUrl: config.url, userAgent: "pi-durable-claw", ...(config.apiKey === undefined ? {} : { apiKey: config.apiKey }) });
 	}
 
-	/** Once the harness is open: what recall reads through. */
+	/** Once the harness is open: what memory asks its host. */
 	attach(host: MemoryHost): void {
 		this.#host = host;
 	}
@@ -278,7 +302,7 @@ export class Hindsight {
 		// How long the model's answer waited, and whether the search was for more than the message.
 		this.#log.info("memory: recalled for a message", { threadId: request.threadId, ms: ms(), memories: memories.length, ...count, ...(search.goal ? { goal: true } : {}) });
 		if (memories.length === 0) return undefined;
-		return { text: memoriesBlock(memories.map(memoryLine), pages), shownAs: { name: "memory_recall", input: { memories: memories.length, ...(count.pages === undefined ? {} : { pages: count.pages }) } } };
+		return { text: memoriesBlock(memories.map(memoryLine), pages), shownAs: { name: "memory_recall", input: { memories: memories.length, ...count } } };
 	}
 
 	/**
@@ -286,17 +310,16 @@ export class Hindsight {
 	 * agent is what it keeps in order. `undefined` when they could not be listed in time, which is logged and no more.
 	 */
 	async #pages(stopped: AbortSignal): Promise<{ names: string[]; more: number } | undefined> {
-		type Node = { readonly kind: string; readonly name: string; readonly children?: readonly Node[] | null };
 		try {
 			const tree = await this.#client.getKnowledgeBaseTree(this.config.bank, { signal: signalWithin(PAGES_TIMEOUT_MS, stopped) });
 			const names: string[] = [];
-			const walk = (nodes: readonly Node[] | null | undefined, path: readonly string[]): void => {
+			const walk = (nodes: readonly WikiNode[] | null | undefined, path: readonly string[]): void => {
 				for (const node of nodes ?? []) {
 					if (node.kind === "page") names.push([...path, node.name].join("/"));
 					walk(node.children, [...path, node.name]);
 				}
 			};
-			walk(tree.roots as readonly Node[], []);
+			walk(tree.roots as readonly WikiNode[], []);
 			return { names: names.slice(0, PAGES_LISTED_MAX), more: Math.max(0, names.length - PAGES_LISTED_MAX) };
 		} catch (error) {
 			if (!stopped.aborted) this.#log.warn("memory: the wiki's pages could not be listed for a message", { error: (error as Error).message });
@@ -475,7 +498,7 @@ export class Hindsight {
 				}),
 				callers: ["tools"],
 				async execute(args, _api, context) {
-					const response = await client.recall(bank, args.query, { ...recallOptions(), maxTokens: args.maxTokens ?? 2_048, ...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }) });
+					const response = await client.recall(bank, args.query, { ...recallOptions(), maxTokens: args.maxTokens ?? 2_048, ...stoppedWith(context) });
 					const memories = (response.results ?? []) as Recalled[];
 					return { output: [{ type: "text" as const, text: memories.length === 0 ? "No memories found." : memories.map(memoryLine).join("\n") }] };
 				},
@@ -491,7 +514,7 @@ export class Hindsight {
 						context: MEMORY_RETAIN_CONTEXT,
 						metadata: { source: "memory_retain", ...(conversationId === undefined ? {} : { conversationId: String(conversationId) }) },
 						async: true,
-						...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
+						...stoppedWith(context),
 					});
 					return { output: [{ type: "text" as const, text: "Saved to long-term memory." }] };
 				},
@@ -505,7 +528,7 @@ export class Hindsight {
 				}),
 				callers: ["tools"],
 				async execute(args, _api, context) {
-					const answer = await client.reflect(bank, args.query, { ...(args.context === undefined ? {} : { context: args.context }), budget: "mid", ...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }) });
+					const answer = await client.reflect(bank, args.query, { ...(args.context === undefined ? {} : { context: args.context }), budget: "mid", ...stoppedWith(context) });
 					return { output: [{ type: "text" as const, text: answer.text }] };
 				},
 			}),
@@ -515,8 +538,8 @@ export class Hindsight {
 				parameters: object({}),
 				callers: ["tools"],
 				async execute(_args, _api, context) {
-					const tree = await client.getKnowledgeBaseTree(bank, { ...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }) });
-					return { output: [{ type: "text" as const, text: JSON.stringify(tree, null, 2) }] };
+					const tree = await client.getKnowledgeBaseTree(bank, stoppedWith(context));
+					return { output: [{ type: "text" as const, text: JSON.stringify({ roots: (tree.roots as readonly WikiNode[]).map((node) => nodeShown(node, true)) }, null, 2) }] };
 				},
 			}),
 			defineTool({
@@ -530,9 +553,11 @@ export class Hindsight {
 				async execute(args, _api, context) {
 					const found = await client.searchKnowledgeBase(bank, args.query, {
 						...(args.limit === undefined ? {} : { limit: args.limit }),
-						...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
+						...stoppedWith(context),
 					});
-					return { output: [{ type: "text" as const, text: JSON.stringify(found, null, 2) }] };
+					// As a node is shown; not the score, which says where a page ranked among these and not how well it fits.
+					const results = found.results.map((result) => ({ id: result.id, name: result.name, ...(typeof result.source_query === "string" ? { sourceQuery: result.source_query } : {}), snippet: result.snippet }));
+					return { output: [{ type: "text" as const, text: JSON.stringify({ results }, null, 2) }] };
 				},
 			}),
 			defineTool({
@@ -541,7 +566,7 @@ export class Hindsight {
 				parameters: object({ pageId: str({ minLength: 1, description: "The page id from memory_pages_list or memory_pages_search." }) }),
 				callers: ["tools"],
 				async execute(args, _api, context) {
-					const page = await client.getKnowledgePage(bank, args.pageId, { ...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }) });
+					const page = await client.getKnowledgePage(bank, args.pageId, stoppedWith(context));
 					return { output: [{ type: "text" as const, text: page.markdown }] };
 				},
 			}),
@@ -560,9 +585,10 @@ export class Hindsight {
 				async execute(args, _api, context) {
 					const created = await client.createKnowledgePage(bank, args.name, args.sourceQuery, {
 						...(args.parentId === undefined ? {} : { parentId: args.parentId }),
-						...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
+						...stoppedWith(context),
 					});
-					return { output: [{ type: "text" as const, text: JSON.stringify(created, null, 2) }] };
+					// Hindsight writes the page after it has answered: an agent that reads it back at once is told why it is empty.
+					return { output: [{ type: "text" as const, text: JSON.stringify({ id: created.page_id, note: MEMORY_PAGE_CREATED_NOTE }, null, 2) }] };
 				},
 			}),
 			defineTool({
@@ -576,9 +602,9 @@ export class Hindsight {
 				async execute(args, _api, context) {
 					const created = await client.createKnowledgeFolder(bank, args.name, {
 						...(args.parentId === undefined ? {} : { parentId: args.parentId }),
-						...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
+						...stoppedWith(context),
 					});
-					return { output: [{ type: "text" as const, text: JSON.stringify(created, null, 2) }] };
+					return { output: [{ type: "text" as const, text: JSON.stringify(nodeShown(created, false), null, 2) }] };
 				},
 			}),
 			defineTool({
@@ -596,9 +622,10 @@ export class Hindsight {
 						...(args.name === undefined ? {} : { name: args.name }),
 						...(args.parentId === undefined ? {} : { parentId: args.parentId }),
 						...(args.sourceQuery === undefined ? {} : { sourceQuery: args.sourceQuery }),
-						...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
+						...stoppedWith(context),
 					});
-					return { output: [{ type: "text" as const, text: JSON.stringify(updated, null, 2) }] };
+					// A new question is answered after Hindsight has: the page shows its old text until then.
+					return { output: [{ type: "text" as const, text: JSON.stringify({ ...nodeShown(updated, false), ...(args.sourceQuery === undefined ? {} : { note: MEMORY_PAGE_REWRITTEN_NOTE }) }, null, 2) }] };
 				},
 			}),
 			defineTool({
@@ -607,7 +634,7 @@ export class Hindsight {
 				parameters: object({ nodeId: str({ minLength: 1, description: "The page or folder id to delete." }) }),
 				callers: ["tools"],
 				async execute(args, _api, context) {
-					await client.deleteKnowledgeNode(bank, args.nodeId, { ...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }) });
+					await client.deleteKnowledgeNode(bank, args.nodeId, stoppedWith(context));
 					return { output: [{ type: "text" as const, text: "Deleted." }] };
 				},
 			}),
