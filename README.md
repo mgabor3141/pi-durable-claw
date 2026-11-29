@@ -612,8 +612,10 @@ secret on purpose). Each use is logged by name.
 
 Two places take text that a model reads later, and there a secret's name stays a name: a scheduled task's prompt, and
 the memory tools (what `memory_retain` stores, a page's name and question). Resolved there, the value would be written
-into every thread the task starts, or kept in long-term memory and recalled into contexts. The memory tools also scrub
-a value that is written out in full to its placeholder before it is stored.
+into every thread the task starts, or kept in long-term memory and recalled into contexts. A value that is written out
+in full is scrubbed to its placeholder before anything of memory leaves the harness: what a memory tool is given, the
+notes the memory step writes (somebody may have typed the value into a message), and what a message is searched for
+with.
 
 ## Threads that drive each other
 

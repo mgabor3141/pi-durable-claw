@@ -241,7 +241,8 @@ async function main(): Promise<void> {
 		},
 	});
 	// A child thread gets no memories and writes none (`hindsight.ts`); the bridge knows what a thread is to its parent.
-	memory?.attach({ childThread: (conversationId) => isChildThread(late.bridge?.threadOf(conversationId)) });
+	// And no secret's value leaves the harness in what memory stores or searches for.
+	memory?.attach({ childThread: (conversationId) => isChildThread(late.bridge?.threadOf(conversationId)), scrub: (text) => secrets.scrub(text) });
 	// Connect MCP servers before the T3 bridge accepts input, so the first prompt sees their tools.
 	await mcp.start();
 

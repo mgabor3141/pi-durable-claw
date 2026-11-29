@@ -106,6 +106,12 @@ export function hindsightConfig(env: Env): HindsightConfig | undefined {
 export interface MemoryHost {
 	/** Whether the conversation's thread is a child thread (`isChildThread`): no memories there, and none written. */
 	childThread(conversationId: ConversationId): boolean;
+	/**
+	 * `text` with every saved secret's value in it replaced by its placeholder (`SecretStore.scrub`). What the model
+	 * reads has them scrubbed already; a value somebody typed into a message has not, and neither the notes written
+	 * from that message nor the search for it may carry it out of the harness.
+	 */
+	scrub(text: string): string;
 }
 
 /**
@@ -250,7 +256,8 @@ export class Hindsight {
 		// agent calls `memory_recall` when it needs to. The bridge says which message that is, and counts a message
 		// whose memories are still in the context, so nothing recalled here can be in the context already.
 		if (!request.opensContext || this.#host?.childThread(request.conversationId) === true) return undefined;
-		const search = recallQuery(request.text, request.summary);
+		const scrub = (text: string) => this.#host?.scrub(text) ?? text;
+		const search = recallQuery(scrub(request.text), request.summary === undefined ? undefined : scrub(request.summary));
 		if (search === undefined) return undefined;
 		const started = performance.now();
 		const ms = () => Math.round(performance.now() - started);
@@ -414,7 +421,8 @@ export class Hindsight {
 			if (round === NOTES_MAX_TOOL_ROUNDS) throw new Error("the model kept calling tools in the memory step");
 			messages.push(reply, ...calls.map((call): ToolResultMessage => ({ role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: MEMORY_NOTES_NO_TOOLS }], isError: true, timestamp: Date.now() })));
 		}
-		const notes = reply!.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("").trim();
+		const written = reply!.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("").trim();
+		const notes = this.#host?.scrub(written) ?? written;
 		// What the step cost, for both outcomes: nearly all of its input should be `cacheRead`.
 		const cost = { conversationId: step.conversationId, first: step.first, turns: step.pending.turns, ms: Math.round(performance.now() - started), ...used };
 		if (notes === "" || /^NOTHING\.?$/iu.test(notes)) {

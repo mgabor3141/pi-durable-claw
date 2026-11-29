@@ -195,13 +195,22 @@ describe("recall for a message", () => {
 		expect(long?.text.split("\n").slice(-4)).toEqual(["- Page 49", "- Page 50", "- and 3 more: tools.memory_pages_list", "</memories>"]);
 	});
 
+	it("a saved secret's value in a message is searched for as its placeholder", async () => {
+		const server = await fakeHindsight({ "/knowledge-base/tree": () => ({ json: { roots: [] } }), "/memories/recall": () => ({ json: { results: [] } }) });
+		const memory = new Hindsight({ url: server.url, bank: "b" }, log().log);
+		memory.attach({ childThread: () => false, scrub: (text) => text.replaceAll("dk_0123456789abcdef", "${DEPLOY_KEY}") });
+		await memory.recallFor(request("Deploy with dk_0123456789abcdef, please.", { summary: summarized("Rotate the key dk_0123456789abcdef.") }));
+		expect(server.seen.flatMap((seen) => (seen.path.endsWith("/recall") ? [seen.body.query] : []))).toEqual(["Prior context:\n\nRotate the key ${DEPLOY_KEY}.\n\nDeploy with ${DEPLOY_KEY}, please."]);
+		expect(JSON.stringify(server.seen)).not.toContain("dk_0123456789abcdef");
+	});
+
 	it("a message that does not open the context, one too short to search with, and one in a child thread are not searched for", async () => {
 		const server = await fakeHindsight({ "/memories/recall": () => ({ json: { results: [{ id: "o1", text: "The user prefers short answers.", type: "observation" }] } }) });
 		const memory = new Hindsight({ url: server.url, bank: "b" }, log().log);
 		expect(await memory.recallFor(request("and what else?", { opensContext: false }))).toBeUndefined();
 		// Nothing is given for it, so the bridge has the next message open the context.
 		expect(await memory.recallFor(request("ok"))).toBeUndefined();
-		memory.attach({ childThread: () => true });
+		memory.attach({ childThread: () => true, scrub: (text) => text });
 		expect(await memory.recallFor(request("Review commit ad187ea."))).toBeUndefined();
 		expect(server.seen).toEqual([]);
 	});
@@ -237,7 +246,7 @@ it("a child thread writes no notes: no memory step is sent for it", { timeout: 6
 	const memory = new Hindsight({ url: server.url, bank: "b" }, log().log);
 	const { conversation, faux } = await harnessWith([memory.extension()]);
 	let child = true;
-	memory.attach({ childThread: () => child });
+	memory.attach({ childThread: () => child, scrub: (text) => text });
 	let steps = 0;
 	const notes = () => (steps++, fauxAssistantMessage("The user wants a review of every branch."));
 	const turn = async (text: string, answer: string) => {
@@ -255,6 +264,19 @@ it("a child thread writes no notes: no memory step is sent for it", { timeout: 6
 	await turn("Review every branch before it lands, please.", "I will.");
 	expect(steps).toBe(1);
 	expect(server.seen.map((request) => request.path)).toEqual(["/v1/default/banks/b/memories"]);
+});
+
+it("notes that repeat a saved secret's value, as somebody typed it, are stored with its placeholder", { timeout: 60_000 }, async () => {
+	const server = await fakeHindsight({ "/memories": () => ({ json: { success: true, bank_id: "b", items_count: 1, async: true } }) });
+	const memory = new Hindsight({ url: server.url, bank: "b" }, log().log);
+	const { conversation, faux } = await harnessWith([memory.extension()]);
+	memory.attach({ childThread: () => false, scrub: (text) => text.replaceAll("dk_0123456789abcdef", "${DEPLOY_KEY}") });
+	faux.setResponses([fauxAssistantMessage("Noted."), fauxAssistantMessage("The user's deploy key is dk_0123456789abcdef.")]);
+	await conversation.submit({ type: "input", content: "My deploy key is dk_0123456789abcdef." }, ctx);
+	await conversation.waitForIdle(ctx);
+	await memory.settled();
+	expect((server.seen[0]!.body.items as { content: string }[])[0]!.content).toBe("The user's deploy key is ${DEPLOY_KEY}.");
+	expect(JSON.stringify(server.seen)).not.toContain("dk_0123456789abcdef");
 });
 
 it("a turn a scheduled task started writes no notes; the next turn somebody asked for does, about itself alone", { timeout: 60_000 }, async () => {
