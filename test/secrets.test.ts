@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { afterEach, expect, it } from "vitest";
-import { SecretStore, secretsTool, withSecrets, withSigningSecret } from "../src/secrets.ts";
+import { SecretStore, secretsTool, withSecrets, withSecretsKeptOut, withSigningSecret } from "../src/secrets.ts";
 import { object } from "../src/schema.ts";
 
 const dirs: string[] = [];
@@ -64,6 +64,15 @@ it("a tool gets the value where it runs; the model and the record see the placeh
 	expect(JSON.stringify(result)).toContain("Bearer ${GITHUB_TOKEN}");
 	expect(JSON.stringify(streamed)).not.toContain("ghp_0123456789abcdef");
 	expect(logs).toContainEqual(["secrets used", { tool: "web_fetch", names: ["GITHUB_TOKEN"], conversationId: 7 }]);
+});
+
+it("a tool that stores text to be read back keeps a secret's name a name, and a value written out is scrubbed on the way in", async () => {
+	const { secrets } = await store();
+	await secrets.save("DEPLOY_KEY", "dk_0123456789abcdef");
+	const tool = echo("memory_retain");
+	const result = await withSecretsKeptOut(tool, secrets).execute({ content: "The agent deploys with ${DEPLOY_KEY}; it was once pasted as dk_0123456789abcdef." } as never, api([]), {} as never);
+	expect(tool.seen[0]).toEqual({ content: "The agent deploys with ${DEPLOY_KEY}; it was once pasted as ${DEPLOY_KEY}." });
+	expect(JSON.stringify(result)).not.toContain("dk_0123456789abcdef");
 });
 
 it("a file's own templates are left as written: only the names of secrets are replaced", async () => {

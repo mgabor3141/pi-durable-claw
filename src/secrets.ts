@@ -240,6 +240,27 @@ export function withSecrets(tool: ToolRegistration, store: SecretStore, log: Log
 	} as ToolRegistration;
 }
 
+/**
+ * `tool` for what is kept and read back as text (long-term memory): a secret's name in its arguments stays a name, as
+ * in a scheduled task's prompt (`withSigningSecret`). Resolved there, the value would be stored, and come back in every
+ * context it is recalled to. A value that is written out all the same is scrubbed to its placeholder on the way in,
+ * and what the tool returns is scrubbed as any tool's.
+ */
+export function withSecretsKeptOut(tool: ToolRegistration, store: SecretStore): ToolRegistration {
+	return {
+		...tool,
+		async execute(args, api, context) {
+			try {
+				const result = (await tool.execute(mapStrings(args, (text) => store.scrub(text)) as never, api, context)) as ToolExecutionResult<JsonValue>;
+				return mapStrings(result, (text) => store.scrub(text));
+			} catch (error) {
+				if (error instanceof Error) error.message = store.scrub(error.message);
+				throw error;
+			}
+		},
+	} as ToolRegistration;
+}
+
 /** The agent's own tool for its secrets: list their names, set one it already has, delete one. Scripts only. */
 export function secretsTool(store: SecretStore): ToolRegistration {
 	return defineTool({

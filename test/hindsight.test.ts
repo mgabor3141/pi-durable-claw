@@ -17,6 +17,7 @@ import { harnessExtensions, MEMORY_NAMESPACE } from "../src/harness.ts";
 import { Hindsight, hindsightConfig, isChildThread, recallQuery } from "../src/hindsight.ts";
 import { COMPACTION_SUMMARY_PREFIX, MEMORY_NOTES_CONTEXT, MEMORY_NOTES_NO_TOOLS, MEMORY_RETAIN_CONTEXT } from "../src/prompts.ts";
 import { object } from "../src/schema.ts";
+import { SecretStore } from "../src/secrets.ts";
 
 type Seen = { method: string; path: string; auth?: string; body: Record<string, unknown> };
 
@@ -409,6 +410,22 @@ it("the memory tools are a group of their own in the system prompt, under a line
 	expect(withMemory.slice(0, withMemory.indexOf("## memory"))).not.toContain("memory_");
 	// Without memory there is no such heading.
 	expect(section(harnessExtensions())).not.toContain("## memory");
+});
+
+it("what the agent stores in memory keeps a secret's name a name: the harness does not put the value there", async () => {
+	const server = await fakeHindsight({ "/memories": () => ({ json: { success: true, bank_id: "b", items_count: 1, async: true } }) });
+	const memory = new Hindsight({ url: server.url, bank: "b" }, log().log);
+	const dir = await mkdtemp(join(tmpdir(), "claw-hindsight-secrets-"));
+	cleanups.push(() => rm(dir, { recursive: true, force: true }));
+	const store = new SecretStore(join(dir, "secrets.json"));
+	await store.save("DEPLOY_KEY", "dk_0123456789abcdef");
+	// As the host installs them: every harness tool is given the secrets it names, the memory tools are not.
+	const tools = harnessExtensions({ extraTools: memory.tools(), secrets: { store, log: log().log } }).flatMap((extension) => extension.tools ?? []);
+	const retain = tools.find((candidate) => candidate.name === "memory_retain")!;
+	await retain.execute({ content: "The agent deploys with ${DEPLOY_KEY}." } as never, { conversationId: 7 } as never, ctx);
+	const stored = (server.seen[0]!.body.items as { content: string }[])[0]!.content;
+	expect(stored).toBe("The agent deploys with ${DEPLOY_KEY}.");
+	expect(JSON.stringify(server.seen)).not.toContain("dk_0123456789abcdef");
 });
 
 it("the page tools' lines in the system prompt, and that the wiki is the agent's to keep without being asked", () => {

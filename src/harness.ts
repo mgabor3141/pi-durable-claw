@@ -21,7 +21,7 @@ import { directCallsExtension } from "./direct-calls.ts";
 import { webTools, type WebConfig } from "./web.ts";
 import { summarizeTools } from "./summarize.ts";
 import { workspaceEnv, type WorkspaceConnection, WORKSPACE_HOME } from "./workspace.ts";
-import { type SecretStore, secretsTool, withSecrets } from "./secrets.ts";
+import { type SecretStore, secretsTool, withSecrets, withSecretsKeptOut } from "./secrets.ts";
 import { setting, type Env } from "./env.ts";
 
 type SecretsLogger = Parameters<typeof withSecrets>[2];
@@ -117,7 +117,9 @@ export function harnessExtensions(options: HarnessExtensionOptions = {}): readon
 		...summarizeTools(options.late),
 	];
 	const secrets = options.secrets;
-	const harnessTools = secrets === undefined ? tools : [...tools.map((tool) => withSecrets(tool, secrets.store, secrets.log)), secretsTool(secrets.store)];
+	// Every tool gets the secrets it names where it runs, except the memory tools: what they are given is stored and
+	// read back, so a secret's name in it stays a name.
+	const harnessTools = secrets === undefined ? tools : [...tools.map((tool) => (memoryTool(tool) ? withSecretsKeptOut(tool, secrets.store) : withSecrets(tool, secrets.store, secrets.log))), secretsTool(secrets.store)];
 	return [
 		// Before the fixed prompt: wraps apply in this order, so the fixed prompt keeps the catalog it renders.
 		codemodeCatalogExtension(),

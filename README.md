@@ -602,13 +602,18 @@ the agent gives one), the value you enter is saved under the name the agent chos
 enters the chat. The card waits as a question's does (Questions, below): with no time limit, and through a restart.
 Scripts can also `list`, `set` (a value the agent already has) and `delete` secrets with the `secrets` tool.
 
-The agent uses a secret by writing `${NAME}` where the value goes: tool arguments, MCP config, browser form
-fields. Only the names of saved secrets are replaced; any other `${...}` in a tool's arguments (a shell or compose
-default in a file being written) is left as written. A shell command uses `$NAME`: the secrets it names are exported to it. The value is substituted only
-inside the running tool, so the recorded call keeps the placeholder, and any value that appears in a tool's output comes
-back as `${NAME}`. This keeps secrets out of the model's context and the transcript; it is not a wall between the agent
-and its secrets (a transformed value is not recognised, and the agent may read a secret on purpose). Each use is logged
-by name.
+The agent uses a secret by writing `${NAME}` where the value goes: tool arguments, MCP config, browser form fields.
+Only the names of saved secrets are replaced; any other `${...}` in a tool's arguments (a shell or compose default in
+a file being written) is left as written. A shell command uses `$NAME`: the secrets it names are exported to it. The
+value is substituted only inside the running tool, so the recorded call keeps the placeholder, and any value that
+appears in a tool's output comes back as `${NAME}`. This keeps secrets out of the model's context and the transcript;
+it is not a wall between the agent and its secrets (a transformed value is not recognised, and the agent may read a
+secret on purpose). Each use is logged by name.
+
+Two places take text that a model reads later, and there a secret's name stays a name: a scheduled task's prompt, and
+the memory tools (what `memory_retain` stores, a page's name and question). Resolved there, the value would be written
+into every thread the task starts, or kept in long-term memory and recalled into contexts. The memory tools also scrub
+a value that is written out in full to its placeholder before it is stored.
 
 ## Threads that drive each other
 
