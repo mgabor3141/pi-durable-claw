@@ -3,12 +3,13 @@
  * Browserless: `HINDSIGHT_URL` turns it on, `HINDSIGHT_API_KEY` when the server requires one, `HINDSIGHT_BANK` names the
  * memory bank (default `claw`). Without `HINDSIGHT_URL` there is no memory, and the log says so.
  *
- * - Recall: the message that opens a context (a thread's first, or the first after a compaction: `opensContext`) is
- *   searched for, and the observations that come back (Hindsight's consolidated memories) are stored with the message as
- *   a hidden `<memories>` block (the bridge's `messageContext`), so the provider's prompt cache holds. Left out: those
- *   below `RECALL_MIN_SCORE`, those recalled earlier and still in the model's context, and those drawn only from turns
- *   still in it; after a compaction they can come back. T3 shows the block as a `memory_recall` row, with what was left
- *   out and why below a display-only rule.
+ * - Recall: the message that opens a context (a thread's first, the first after a compaction, or the next when that one
+ *   got none: the bridge's `opensContext`) is searched for, and the observations that come back (Hindsight's
+ *   consolidated memories) are stored with the message as a hidden `<memories>` block (the bridge's `messageContext`),
+ *   so the provider's prompt cache holds. What is relevant is Hindsight's to say: it is asked to drop what its decision
+ *   model judges no help (`rerank.prune`). Left out here: those recalled earlier and still in the model's context, and
+ *   those drawn only from turns still in it; after a compaction they can come back. T3 shows the block as a
+ *   `memory_recall` row: how many memories, and what the model was given.
  * - Retain: the moment a run has answered, its thread is asked what in the turn is worth remembering: the request the
  *   agent would send next, to the same model with the same thinking level and options, with one more message that asks
  *   (`on-conversation.ts`). Nothing is written to the thread. That request starts as the turn's last one did, so the
@@ -19,6 +20,10 @@
  * - A step the thread overtakes (its next request), or that fails, leaves its turns to the next answer's step, which
  *   asks about them all and stores them as one document under the same name. So a turn is asked about again only right
  *   after an answer, while the cache holds the thread; never later. Turns not yet written when the harness stops are lost.
+ * - A child thread (one an agent started for a task, `thread_prompt`'s "new") gets no memories and writes none, as
+ *   subagent sessions do in Hindsight's own plugins: "the user" there is another agent, and what the child finds reaches
+ *   memory through its report, in its parent's turn. The tools work there as anywhere. A thread a scheduled task or
+ *   another client started is not a child, whoever set it up.
  * - An undo does not reach memory: the notes of turns that were taken back stay, as a record of what happened.
  * - Tools for scripts: `memory_recall`, `memory_reflect` and the page tools.
  *
@@ -28,7 +33,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import type { AssistantMessage, Message, Model, SimpleStreamOptions, ToolResultMessage } from "@earendil-works/pi-ai";
 import { defineExtension, defineTool, GenerationTask, hook, ProviderDoc, type ContextView, type ConversationId, type EntryId, type EntryRecord, type Extension, type Harness, type HookApi, type RunSummary, type ToolRegistration } from "@earendil-works/pi-durable";
 import { HindsightClient } from "@vectorize-io/hindsight-client";
-import { messageContextData, type MessageContextAnswer, type MessageContextRequest } from "@mgabor3141/pi-durable-t3";
+import { messageContextData, type MessageContextAnswer, type MessageContextRequest, type ThreadOrigin } from "@mgabor3141/pi-durable-t3";
 import { arr, int, opt, str } from "@earendil-works/pi-schema";
 import { MEMORY_NOTES_CONTEXT, MEMORY_NOTES_NO_TOOLS, MEMORY_PAGES_CREATE_DESCRIPTION, MEMORY_PAGES_CREATE_FOLDER_DESCRIPTION, MEMORY_PAGES_DELETE_DESCRIPTION, MEMORY_PAGES_LIST_DESCRIPTION, MEMORY_PAGES_READ_DESCRIPTION, MEMORY_PAGES_SEARCH_DESCRIPTION, MEMORY_PAGES_UPDATE_DESCRIPTION, MEMORY_RECALL_DESCRIPTION, MEMORY_REFLECT_DESCRIPTION, memoriesBlock, memoriesUnavailable, memoryNotesPrompt } from "./prompts.ts";
 import { askMessage, requestMessages, requestPayload } from "./on-conversation.ts";
@@ -52,10 +57,10 @@ const QUERY_MAX_CHARS = 800;
 /** Tokens of memories recalled for a message: Hindsight fills this budget with the best it finds. */
 const RECALL_MAX_TOKENS = 1_024;
 /**
- * The lowest reranker score a recalled memory may have. Low on purpose: Hindsight's scores order well but are not
- * absolute, so this only stops what plainly has nothing to do with the message.
+ * Asked of every recall: with a decision model set up for recall, Hindsight drops the results it judges no help to the
+ * query instead of ranking them last (the best one always stays). Without one it only ranks, and this is ignored.
  */
-export const RECALL_MIN_SCORE = 0.01;
+const RECALL_RERANK = { prune: true } as const;
 /** Tool calls the memory step may answer before it gives up on the turn. */
 const NOTES_MAX_TOOL_ROUNDS = 2;
 /** How long one memory step may take to write its notes, waiting for the provider included. */
@@ -80,24 +85,33 @@ export function hindsightConfig(env: Env): HindsightConfig | undefined {
 	return { url: url.replace(/\/+$/u, ""), bank, ...(apiKey === undefined ? {} : { apiKey }) };
 }
 
-/** What recall needs from the harness once it is open. */
+/** What memory needs from the harness once it is open. */
 export interface MemoryHost {
 	/** A conversation's committed model context (`Conversation.context`). */
 	context(conversationId: ConversationId): Promise<ContextView | undefined>;
+	/** Whether the conversation's thread is a child thread (`isChildThread`): no memories there, and none written. */
+	childThread(conversationId: ConversationId): boolean;
 }
 
-/** The `MemoryHost` of a harness. */
-export function harnessMemoryHost(harness: Harness): MemoryHost {
+/**
+ * Whether a thread is a child: one an agent started for a task and that reports back to it. By what the thread is to
+ * its parent, not by who created it: a scheduled task the agent set up starts its threads as the agent too, and those
+ * are the user's business like any other.
+ */
+export const isChildThread = (origin: Pick<ThreadOrigin, "relationshipToParent"> | undefined): boolean => origin?.relationshipToParent === "subagent";
+
+/** The `MemoryHost` of a harness; which threads are children is the bridge's to say (`isChildThread` of a thread's origin). */
+export function harnessMemoryHost(harness: Harness, childThread: (conversationId: ConversationId) => boolean = () => false): MemoryHost {
 	const ctx = BACKGROUND_CONTEXT;
 	return {
 		async context(conversationId) {
 			const conversation = await harness.conversation(conversationId, ctx);
 			return conversation === undefined ? undefined : conversation.context(ctx);
 		},
+		childThread,
 	};
 }
 
-type Scores = { reranker?: number | null };
 type Recalled = {
 	id: string;
 	text: string;
@@ -107,7 +121,6 @@ type Recalled = {
 	document_id?: string | null;
 	metadata?: Record<string, string> | null;
 	source_fact_ids?: string[] | null;
-	scores?: Scores | null;
 };
 
 /** One memory as a line: its date (when it happened, else when it was learned) and its text. */
@@ -138,9 +151,6 @@ function contextHolds(view: ContextView | undefined): { injected: Set<string>; e
 	return { injected, entries };
 }
 
-const score = (memory: Recalled): number | undefined => (typeof memory.scores?.reranker === "number" ? memory.scores.reranker : undefined);
-const formatScore = (value: number | undefined): string => (value === undefined ? "no score" : `score ${value.toFixed(value < 0.1 ? 3 : 2)}`);
-
 /** A message's visible text: its text blocks, without hidden ones (memories, attachment lists). */
 function visibleText(message: Message | undefined): string {
 	if (message === undefined || (message.role !== "user" && message.role !== "assistant")) return "";
@@ -149,29 +159,6 @@ function visibleText(message: Message | undefined): string {
 		.flatMap((block) => (block.type === "text" && block.hidden !== true && block.text !== undefined ? [block.text] : []))
 		.join("\n")
 		.trim();
-}
-
-/**
- * Whether a message opens a context: the thread's first message, or the first after a compaction. Recall runs only at
- * these boundaries, as Linger, Letta and OpenViking do; a mid-thread message gets no injected memories, and the agent
- * can call `memory_recall` when it needs them. The current message is found in the context by its text; after a
- * compaction the compaction entry is the one before it.
- */
-export function opensContext(view: ContextView | undefined, text: string): boolean {
-	const entries = view?.entries ?? [];
-	const wanted = text.trim().replace(/\s+/gu, " ");
-	let at = -1;
-	for (let index = entries.length - 1; index >= 0; index -= 1) {
-		const entry = entries[index]!;
-		if (entry.kind !== "app.user") continue;
-		if (visibleText(entry.model?.[0]).replace(/\s+/gu, " ") === wanted) {
-			at = index;
-			break;
-		}
-	}
-	const before = at === -1 ? entries : entries.slice(0, at);
-	if (before.at(-1)?.kind === "pi.compaction") return true;
-	return !before.some((entry) => entry.kind === "app.user" || entry.kind === "pi.assistant");
 }
 
 /** The start of a turn's first message with text, for the memory step to find the turn by. */
@@ -249,59 +236,48 @@ export class Hindsight {
 	}
 
 	/**
-	 * The bridge's `messageContext`: the observations recalled for a message that its context does not already hold, or
-	 * a note that memory could not be searched. T3 shows it after the message as a `memory_recall` call.
+	 * The bridge's `messageContext`: the observations recalled for a message that opens a context, less those the
+	 * context already holds, or a note that memory could not be searched. T3 shows it after the message as a
+	 * `memory_recall` row, whose input says how many memories there are (the query is the message above it).
 	 */
 	async recallFor(request: MessageContextRequest): Promise<MessageContextAnswer | undefined> {
+		// Memories once a context, as Hindsight's coding-agent plugins give them: a later message gets none, and the
+		// agent calls `memory_recall` when it needs to.
+		if (!request.opensContext || this.#host?.childThread(request.conversationId) === true) return undefined;
 		const query = request.text.trim().slice(0, QUERY_MAX_CHARS);
 		if (query === "") return undefined;
-		const input = { query };
+		const started = performance.now();
+		const ms = () => Math.round(performance.now() - started);
 		let response: { results?: Recalled[] | null; source_facts?: Record<string, Recalled> | null };
-		let view: ContextView | undefined;
-		try {
-			view = await this.#host?.context(request.conversationId);
-		} catch (error) {
-			if (request.signal.aborted) throw error;
-			return { text: memoriesUnavailable((error as Error).message), shownAs: { name: "memory_recall", input } };
-		}
-		if (!opensContext(view, request.text)) return undefined;
 		let holds: ReturnType<typeof contextHolds>;
 		try {
-			response = (await this.#client.recall(this.config.bank, query, { types: ["observation"], maxTokens: RECALL_MAX_TOKENS, budget: "mid", includeSourceFacts: true, signal: request.signal })) as typeof response;
-			holds = contextHolds(view);
+			holds = contextHolds(await this.#host?.context(request.conversationId));
+			response = (await this.#client.recall(this.config.bank, query, { types: ["observation"], maxTokens: RECALL_MAX_TOKENS, budget: "mid", rerank: RECALL_RERANK, includeSourceFacts: true, signal: request.signal })) as typeof response;
 		} catch (error) {
 			if (request.signal.aborted) throw error;
-			return { text: memoriesUnavailable((error as Error).message), shownAs: { name: "memory_recall", input } };
+			this.#log.warn("memory: could not be searched for a message", { threadId: request.threadId, ms: ms(), error: (error as Error).message });
+			return { text: memoriesUnavailable((error as Error).message), shownAs: { name: "memory_recall", input: { memories: 0 } } };
 		}
 		const kept: Recalled[] = [];
-		const low: number[] = [];
 		let injected = 0;
 		let fromContext = 0;
 		for (const memory of response.results ?? []) {
-			const value = score(memory);
-			if (value !== undefined && value < RECALL_MIN_SCORE) low.push(value);
-			else if (holds.injected.has(memory.id)) injected++;
+			if (holds.injected.has(memory.id)) injected++;
 			else if (drawnFromContext(memory, response.source_facts ?? {}, holds.entries)) fromContext++;
 			else kept.push(memory);
 		}
-		const left = [
-			...(low.length === 0 ? [] : [`${low.length} scored below ${RECALL_MIN_SCORE} (${low.map((value) => value.toFixed(3)).join(", ")})`]),
-			...(injected === 0 ? [] : [`${injected} recalled earlier and still in this thread's context`]),
-			...(fromContext === 0 ? [] : [`${fromContext} drawn only from turns still in this thread's context`]),
-		];
-		if (kept.length === 0) {
-			if (left.length > 0) this.#log.info("memory: nothing new to recall for a message", { threadId: request.threadId, left: left.join("; ") });
-			return undefined;
-		}
-		const lines = kept.map((memory, index) => {
-			const sources = memory.source_fact_ids?.length ?? 0;
-			const here = (memory.source_fact_ids ?? []).filter((id) => holds.entries.has(sourceEntry(response.source_facts?.[id]) ?? -1)).length;
-			return `${index + 1}. ${formatScore(score(memory))} · ${sources} source${sources === 1 ? "" : "s"}${here === 0 ? "" : `, ${here} in this thread's context`}`;
+		// How long the model's answer waited, and what the row no longer says: what was left out and why.
+		this.#log.info("memory: recalled for a message", {
+			threadId: request.threadId,
+			ms: ms(),
+			memories: kept.length,
+			...(injected === 0 ? {} : { recalledEarlierStillInContext: injected }),
+			...(fromContext === 0 ? {} : { drawnFromTurnsStillInContext: fromContext }),
 		});
-		const details = [...lines, ...(left.length === 0 ? [] : ["", `Left out: ${left.join("; ")}.`])].join("\n");
+		if (kept.length === 0) return undefined;
 		return {
 			text: memoriesBlock(kept.map(memoryLine)),
-			shownAs: { name: "memory_recall", input, details },
+			shownAs: { name: "memory_recall", input: { memories: kept.length } },
 			data: { memories: kept.map((memory) => memory.id) } satisfies RecallData,
 		};
 	}
@@ -324,6 +300,7 @@ export class Hindsight {
 	async #afterRun(run: RunSummary, api: RunRuntime, context: Context): Promise<void> {
 		if (this.#closed.signal.aborted) return;
 		const conversationId = api.conversationId;
+		if (this.#host?.childThread(conversationId) === true) return;
 		this.#steps.get(conversationId)?.stop.abort();
 		const before = this.#pending.get(conversationId);
 		const pending: Pending = { first: before?.first ?? run.first, turns: (before?.turns ?? 0) + 1 };
@@ -465,8 +442,9 @@ export class Hindsight {
 				}),
 				callers: ["tools"],
 				async execute(args, _api, context) {
-					// Observations only, as the recall that opens a context: what Hindsight consolidated, not the single facts under it.
-					const response = await client.recall(bank, args.query, { types: ["observation"], maxTokens: args.maxTokens ?? 2_048, budget: "mid", ...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }) });
+					// Observations only, and less what Hindsight judges no help, as the recall that opens a context: what it
+					// consolidated, not the single facts under it.
+					const response = await client.recall(bank, args.query, { types: ["observation"], maxTokens: args.maxTokens ?? 2_048, budget: "mid", rerank: RECALL_RERANK, ...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }) });
 					const memories = (response.results ?? []) as Recalled[];
 					return { output: [{ type: "text" as const, text: memories.length === 0 ? "No memories found." : memories.map(memoryLine).join("\n") }] };
 				},

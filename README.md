@@ -434,22 +434,25 @@ does not (the log says so, and recalls say so until it answers).
 
 How it works (`src/hindsight.ts`):
 
-- **Recall.** The message that opens a context, a thread's first or the first after a compaction (from you, another
-  thread or the scheduler; not a note or a child's report), is searched for, and the observations that come back are
-  stored with the message as a hidden `<memories>` block, through the bridge's `messageContext`. Observations are what
-  Hindsight consolidates from the facts it extracted: de-duplicated, each backed by its sources. Stored with the
-  message, not added to each request, so the prompt cache holds. Hindsight fills a 1,024-token budget with the best
-  matches; claw then leaves out:
-  - a match whose reranker score is below 0.01 (`RECALL_MIN_SCORE`): low on purpose, since the scores order well but
-    are not absolute, so it only drops what has nothing to do with the message;
+- **Recall.** The message that opens a context is searched for: a thread's first, the first after a compaction, or
+  the next one when that one got nothing (nothing new was found, or the search took too long), so a context where the
+  search finds nothing is searched again with each message until it does. The message can be from you, another thread
+  or the scheduler; a note or a child's report is not searched for. A child thread (one an agent started for a task)
+  gets no memories at all, whoever writes in it. The observations that come back are stored with the message as a
+  hidden `<memories>` block, through the bridge's `messageContext`. Observations are what Hindsight consolidates from
+  the facts it extracted: de-duplicated, each backed by its sources. Stored with the message, not added to each
+  request, so the prompt cache holds. Hindsight fills a 1,024-token budget with the best matches, and what is relevant
+  is its to say: claw asks it to drop the matches its decision model judges no help to the message (`rerank.prune`;
+  the best match always stays). Without a decision model set up for recall, Hindsight only ranks, and the budget is
+  filled with the best it has. claw then leaves out:
   - one recalled for an earlier message and still in the model's context;
   - one drawn only from turns still in the model's context.
 
   A later message gets no recall of its own; the agent calls `memory_recall` when it needs to. After a compaction,
   what it removed from the context can be recalled again. T3 shows the block right after your message as a
-  `memory_recall` row (no tool ran): the query, exactly what the model was given, and below a "shown here only, not
-  sent to the model" line each memory's score and sources and what was left out and why. The bridge
-  waits at most 5 seconds; a failed search becomes a line in the block saying memory could not be searched.
+  `memory_recall` row (no tool ran): how many memories, and exactly what the model was given. The harness logs how
+  long each search took and what was left out. The bridge waits at most 10 seconds; a failed search becomes a line in
+  the block saying memory could not be searched.
 - **Remembering.** The moment a run has answered, its thread is asked what in the latest turn is worth remembering
   weeks from now, one self-contained statement per line, or `NOTHING`, which is the usual answer. The ask is the
   request the agent would send next, to the same model with the same thinking level, session and options, with one
@@ -458,13 +461,15 @@ How it works (`src/hindsight.ts`):
   the turn's document (the conversation and its entry range, which is how recall knows where a memory came from);
   `NOTHING` stores nothing. A failure is logged, never fatal.
 
-  **This asks every thread's own model once more after every turn**, scheduled tasks and child threads included. The
-  request starts exactly as the turn's last one did, so a provider's prompt cache (Anthropic's, llama.cpp's, vLLM's)
-  answers all of it but the ask; no history is cut or rewritten. A step still running when the thread sends its next
-  request is stopped, and one that fails is logged: either way its turns are asked about by the next answer's step,
-  stored as one document. A step is sent only right after an answer, and not when the provider's cache is known not
-  to hold the thread (`promptCache` in `models.json`; Anthropic's lifetimes otherwise), so memory never reads a whole
-  thread again. Turns not yet written when the harness stops are lost.
+  **This asks every thread's own model once more after every turn**, scheduled tasks included. Not a child thread (one
+  an agent started for a task, whoever writes in it later): there "the user" is another agent, and what the child
+  finds reaches memory through its report, in its parent's turn (Hindsight's own plugins leave subagent sessions out
+  the same way). The request starts exactly as the turn's last one did, so a provider's prompt cache (Anthropic's,
+  llama.cpp's, vLLM's) answers all of it but the ask; no history is cut or rewritten. A step still running when the
+  thread sends its next request is stopped, and one that fails is logged: either way its turns are asked about by the
+  next answer's step, stored as one document. A step is sent only right after an answer, and not when the provider's
+  cache is known not to hold the thread (`promptCache` in `models.json`; Anthropic's lifetimes otherwise), so memory
+  never reads a whole thread again. Turns not yet written when the harness stops are lost.
 - **Undo** does not reach memory: the notes of turns that were taken back stay ("Undo and redo" below).
 - **Tools** for scripts: `memory_recall` (observations, as the recall that opens a context), `memory_reflect` and the
   `memory_pages_*` page tools, listed in the codemode catalog.
@@ -771,10 +776,11 @@ notification held`, `user notification not needed`, `a user notification was not
 ## When it feels slow
 
 The harness logs two things for it. `a slow call` names a call from T3 that took over half a second (`method`, `ms`).
-`memory: recall for a message` says how long the recall for a message took (`ms`; only a message that opens a context
-is searched for, the others are only checked for that): the message is taken at once and the thread shows as working,
-and the model's first request waits for the recall (5 seconds at most), so that time is added to how long the answer
-takes to start. `docker compose logs harness | grep -e "a slow call" -e "recall for a message"` shows both.
+`memory: recalled for a message` says how long the search for a message took (`ms`) and how many memories it gave
+(`memories`); only a message that opens a context is searched for. The message is taken at once and the thread shows
+as working, and the model's first request waits for the search (10 seconds at most), so that time is added to how long
+the answer takes to start. A search that failed is `memory: could not be searched for a message`.
+`docker compose logs harness | grep -e "a slow call" -e "for a message"` shows them.
 
 What T3 is sent is compressed (HTTP gzip, and the socket's frames), as T3's own server does.
 

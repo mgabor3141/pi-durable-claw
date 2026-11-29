@@ -427,6 +427,6 @@ export const MEMORY_PAGES_DELETE_DESCRIPTION =
 	"Delete a page or folder and its whole subtree. This is irreversible; use it only for a page that is wrong or no longer wanted.";
 
 export const MEMORY_RECALL_DESCRIPTION =
-	"Search long-term memory for what is known from earlier conversations: facts about the user, their preferences, decisions and past work. Memories arrive automatically with a thread's first message and with the first message after a compaction (<memories>); other messages do not get them, so search when you need something from earlier. Returns the memories, newest knowledge first, each with the date it was learned.";
+	"Search long-term memory for what is known from earlier conversations: facts about the user, their preferences, decisions and past work. Memories arrive automatically with a thread's first message and with the first message after a compaction (<memories>), except in a child thread (one another agent started for a task); other messages do not get them, so search when you need something from earlier. Returns the memories, newest knowledge first, each with the date it was learned.";
 export const MEMORY_REFLECT_DESCRIPTION =
 	"Ask long-term memory a question that needs reasoning over everything it holds, such as what the user would likely want or how something changed over time. Slower than memory_recall; returns an answer, not the memories.";

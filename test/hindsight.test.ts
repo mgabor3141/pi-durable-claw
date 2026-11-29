@@ -1,5 +1,5 @@
 // Long-term memory through Hindsight (`hindsight.ts`), against a fake Hindsight server that answers the endpoints the
-// real client calls: recall for each message (what the context does not hold yet), the memory step after each turn
+// real client calls: recall for the message that opens a context (what the context does not hold yet), the memory step after each turn
 // (notes the thread's own model writes, stored as the turn's document), and the tools. What the memory step sends a
 // prefix-caching engine is in memory-prefix.test.ts.
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -12,7 +12,8 @@ import { createRegistry, defineExtension, defineTool, Harness } from "@earendil-
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterEach, describe, expect, it } from "vitest";
-import { Hindsight, harnessMemoryHost, hindsightConfig, opensContext, RECALL_MIN_SCORE } from "../src/hindsight.ts";
+import { compactionExtension } from "../src/compaction.ts";
+import { Hindsight, harnessMemoryHost, hindsightConfig, isChildThread } from "../src/hindsight.ts";
 import { MEMORY_NOTES_CONTEXT, MEMORY_NOTES_NO_TOOLS } from "../src/prompts.ts";
 import { object } from "../src/schema.ts";
 
@@ -46,7 +47,8 @@ async function fakeHindsight(answers: Record<string, (seen: Seen) => { status?: 
 
 const log = () => {
 	const warnings: string[] = [];
-	return { warnings, log: { info: () => {}, warn: (message: string) => void warnings.push(message) } };
+	const infos: [string, Record<string, unknown> | undefined][] = [];
+	return { warnings, infos, log: { info: (message: string, fields?: Record<string, unknown>) => void infos.push([message, fields]), warn: (message: string) => void warnings.push(message) } };
 };
 
 describe("hindsightConfig", () => {
@@ -61,39 +63,26 @@ describe("hindsightConfig", () => {
 	});
 });
 
-describe("opensContext", () => {
-	const user = (id: number, text: string) => ({ id, conversationId: 1, kind: "app.user", model: [{ role: "user", content: [{ type: "text", text }] }] });
-	const assistant = (id: number) => ({ id, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "ok" }] }] });
-	const view = (entries: unknown[]) => ({ head: undefined, messages: [], contributions: [], entries }) as never;
-
-	it("is true for the first message of a thread and the first after a compaction, false in between", () => {
-		expect(opensContext(undefined, "hello")).toBe(true);
-		expect(opensContext(view([]), "hello")).toBe(true);
-		expect(opensContext(view([user(1, "hi")]), "hi")).toBe(true);
-		expect(opensContext(view([user(1, "hi"), assistant(2), user(3, "more")]), "more")).toBe(false);
-		expect(opensContext(view([user(1, "hi"), assistant(2)]), "new topic")).toBe(false);
-		expect(opensContext(view([user(1, "hi"), assistant(2), { id: 3, conversationId: 1, kind: "pi.compaction" }]), "new topic")).toBe(true);
-		expect(opensContext(view([user(1, "hi"), assistant(2), { id: 3, conversationId: 1, kind: "pi.compaction" }, user(4, "new topic")]), "new topic")).toBe(true);
-		expect(opensContext(view([{ id: 3, conversationId: 1, kind: "pi.compaction" }]), "new topic")).toBe(true);
-	});
-});
-
 describe("recall for a message", () => {
-	/** A context still holding entries 10 and 11; entry 10's message carries an earlier recall of `o-old`. */
+	/**
+	 * A context after a compaction, as the harness derives it: the compaction's entry leads, and what it kept follows.
+	 * It still holds entries 10 and 11; entry 10's message carries an earlier recall of `o-old`.
+	 */
 	const view = {
-		head: undefined,
+		head: { id: 12, conversationId: 1, kind: "pi.compaction", head: 10 },
 		messages: [],
 		contributions: [],
 		entries: [
+			{ id: 12, conversationId: 1, kind: "pi.compaction", head: 10 },
 			{ id: 10, conversationId: 1, kind: "app.user", model: [{ role: "user", content: [{ type: "text", text: "hi" }, { type: "text", text: "<memories>\n- old\n</memories>", hidden: true, shownAs: { name: "memory_recall", input: {} }, data: { memories: ["o-old"] } }] }] },
 			{ id: 11, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "hello" }] }] },
-			{ id: 12, conversationId: 1, kind: "pi.compaction" },
 		],
 	};
-	const host = { context: async () => view as never };
+	const host = { context: async () => view as never, childThread: () => false };
 	const fact = (lastEntry: number) => ({ id: `f${lastEntry}`, text: "a fact", metadata: { lastEntry: String(lastEntry) } });
+	const request = (text: string, opensContext = true) => ({ threadId: "t", conversationId: 1 as never, text, opensContext, signal: new AbortController().signal });
 
-	it("is the observations the context does not hold yet, scored at least RECALL_MIN_SCORE, with why the others were left out", async () => {
+	it("is the observations Hindsight keeps for the message, less those the context holds already; the row says how many", async () => {
 		const server = await fakeHindsight({
 			"/memories/recall": () => ({
 				json: {
@@ -109,28 +98,23 @@ describe("recall for a message", () => {
 				},
 			}),
 		});
-		const memory = new Hindsight({ url: server.url, bank: "gabor", apiKey: "secret-key" }, log().log);
+		const { log: logger, infos } = log();
+		const memory = new Hindsight({ url: server.url, bank: "gabor", apiKey: "secret-key" }, logger);
 		memory.attach(host);
-		const answer = await memory.recallFor({ threadId: "t", conversationId: 1 as never, text: `what do I like? ${"x".repeat(2_000)}`, signal: new AbortController().signal });
-		expect(answer?.shownAs.name).toBe("memory_recall");
-		expect(answer?.shownAs.input).toEqual({ query: `what do I like? ${"x".repeat(784)}` });
+		const answer = await memory.recallFor(request(`what do I like? ${"x".repeat(2_000)}`));
+		// The row: no query (it is the message above it) and nothing but what the model was given.
+		expect(answer?.shownAs).toEqual({ name: "memory_recall", input: { memories: 4 } });
 		expect(answer?.text).toBe(
-			"<memories>\nRecalled from long-term memory for this message. They may be out of date or not apply; the conversation wins where they disagree.\n- [2026-10-03] The user prefers short answers.\n- [2026-01-01] The user lives in Budapest.\n- No score.\n</memories>",
+			"<memories>\nRecalled from long-term memory for this message. They may be out of date or not apply; the conversation wins where they disagree.\n- [2026-10-03] The user prefers short answers.\n- Unrelated.\n- [2026-01-01] The user lives in Budapest.\n- No score.\n</memories>",
 		);
-		expect(answer?.data).toEqual({ memories: ["o1", "o4", "o5"] });
-		expect(answer?.shownAs.details).toBe(
-			[
-				"1. score 0.80 · 1 source",
-				"2. score 0.40 · 2 sources, 1 in this thread's context",
-				"3. no score · 0 sources",
-				"",
-				`Left out: 1 scored below ${RECALL_MIN_SCORE} (0.005); 1 recalled earlier and still in this thread's context; 1 drawn only from turns still in this thread's context.`,
-			].join("\n"),
-		);
+		expect(answer?.data).toEqual({ memories: ["o1", "o2", "o4", "o5"] });
+		// What was left out and why is in the log, with how long the search took.
+		expect(infos).toEqual([["memory: recalled for a message", { threadId: "t", ms: expect.any(Number), memories: 4, recalledEarlierStillInContext: 1, drawnFromTurnsStillInContext: 1 }]]);
 		const [recall] = server.seen;
 		expect(recall).toMatchObject({ method: "POST", path: "/v1/default/banks/gabor/memories/recall", auth: "Bearer secret-key" });
 		expect((recall!.body.query as string).length).toBe(800);
-		expect(recall!.body).toMatchObject({ types: ["observation"], max_tokens: 1024, budget: "mid", include: { source_facts: {} } });
+		// What is relevant is Hindsight's to say: it is asked to drop what its decision model judges no help.
+		expect(recall!.body).toMatchObject({ types: ["observation"], max_tokens: 1024, budget: "mid", rerank: { prune: true }, include: { source_facts: {} } });
 	});
 
 	it("is nothing when nothing new is recalled or the message is empty, and says so when memory cannot be searched", async () => {
@@ -138,15 +122,108 @@ describe("recall for a message", () => {
 		const server = await fakeHindsight({
 			"/memories/recall": () => ({ status, json: status === 200 ? { results: [{ id: "o-old", text: "Recalled before.", type: "observation", scores: { reranker: 0.9 } }] } : { detail: "database is down" } }),
 		});
-		const memory = new Hindsight({ url: server.url, bank: "b" }, log().log);
+		const { log: logger, warnings } = log();
+		const memory = new Hindsight({ url: server.url, bank: "b" }, logger);
 		memory.attach(host);
-		const ask = (text: string) => memory.recallFor({ threadId: "t", conversationId: 1 as never, text, signal: new AbortController().signal });
+		const ask = (text: string) => memory.recallFor(request(text));
 		expect(await ask("hello")).toBeUndefined();
 		expect(await ask("   ")).toBeUndefined();
 		expect(server.seen).toHaveLength(1);
 		status = 500;
-		expect((await ask("hello"))?.text).toMatch(/^<memories>\nLong-term memory could not be searched for this message: .*database is down/);
+		const failed = await ask("hello");
+		expect(failed?.text).toMatch(/^<memories>\nLong-term memory could not be searched for this message: .*database is down/);
+		expect(failed?.shownAs).toEqual({ name: "memory_recall", input: { memories: 0 } });
+		expect(warnings).toEqual(["memory: could not be searched for a message"]);
 	});
+
+	it("a message that does not open the context, and one in a child thread, are not searched for", async () => {
+		const server = await fakeHindsight({ "/memories/recall": () => ({ json: { results: [{ id: "o1", text: "The user prefers short answers.", type: "observation" }] } }) });
+		const memory = new Hindsight({ url: server.url, bank: "b" }, log().log);
+		memory.attach(host);
+		expect(await memory.recallFor(request("and what else?", false))).toBeUndefined();
+		memory.attach({ ...host, childThread: () => true });
+		expect(await memory.recallFor(request("Review commit ad187ea."))).toBeUndefined();
+		expect(server.seen).toEqual([]);
+	});
+});
+
+/** A harness on a faux provider, with claw's compaction and `extensions`; `say` sends a message as the bridge stores one. */
+async function harnessWith(extensions: Parameters<ReturnType<typeof createRegistry>["install"]>[0][]) {
+	const dir = await mkdtemp(join(tmpdir(), "claw-hindsight-"));
+	cleanups.push(() => rm(dir, { recursive: true, force: true }));
+	const registry = createRegistry();
+	for (const extension of extensions) registry.install(extension);
+	const faux = fauxProvider({ provider: "faux" });
+	const models = createModels();
+	models.setProvider(faux.provider);
+	const harness = await Harness.open(await openNodeSqliteStorage(join(dir, "durable.db")), { models, registry, env: () => new NodeExecutionEnv({ cwd: dir }) }, ctx);
+	cleanups.push(() => harness.close(ctx));
+	const conversation = await harness.root(ctx, { agent: { model: { provider: "faux", modelId: faux.models[0]!.id } } });
+	const say = async (text: string) => {
+		await conversation.submit({ type: "write", entry: { kind: "app.user", model: [{ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }] } }, ctx);
+		await conversation.submit({ type: "continue" }, ctx);
+		await conversation.waitForIdle(ctx);
+	};
+	return { harness, conversation, faux, say };
+}
+
+it("the first message after a compaction gets memories, whatever the compaction kept of the turns before it", { timeout: 60_000 }, async () => {
+	const server = await fakeHindsight({ "/memories/recall": () => ({ json: { results: [{ id: "o1", text: "The user prefers short answers.", type: "observation" }] } }) });
+	const memory = new Hindsight({ url: server.url, bank: "b" }, log().log);
+	const { harness, conversation, faux, say } = await harnessWith([compactionExtension({})]);
+	memory.attach(harnessMemoryHost(harness));
+	// Turns long enough that the compaction has something to cut, and short ones that it keeps.
+	faux.setResponses(Array.from({ length: 8 }, () => (context: { messages: readonly Message[] }) => fauxAssistantMessage(JSON.stringify(context.messages.at(-1)).includes("summar") ? "## Goal\nsummarized" : `ok ${"y".repeat(8_000)}`)));
+	await say(`one ${"x".repeat(60_000)}`);
+	await say(`two ${"x".repeat(60_000)}`);
+	await say("three, short");
+	await conversation.compact(undefined, ctx);
+	await conversation.waitForIdle(ctx);
+	await conversation.submit({ type: "write", entry: { kind: "app.user", model: [{ role: "user", content: [{ type: "text", text: "new topic" }], timestamp: Date.now() }] } }, ctx);
+	// The model's context now: the summary first, then the turn the compaction kept, then the message. The bridge says
+	// the message opens the context (`opensContext`), since nothing in it was given memories.
+	const view = await conversation.context(ctx);
+	expect(view.entries[0]!.kind).toBe("pi.compaction");
+	expect(view.entries.slice(1).map((entry) => entry.kind), "the compaction kept turns, which lie between it and the message").toEqual(expect.arrayContaining(["app.user", "pi.assistant"]));
+	expect(view.entries.at(-1)!.model?.[0]).toMatchObject({ role: "user", content: [{ type: "text", text: "new topic" }] });
+	const answer = await memory.recallFor({ threadId: "t", conversationId: conversation.id, text: "new topic", opensContext: true, signal: new AbortController().signal });
+	expect(answer?.text).toContain("- The user prefers short answers.");
+	expect(server.seen.map((request) => request.body.query)).toEqual(["new topic"]);
+});
+
+it("a child thread is one an agent started for a task, not any thread an agent created", () => {
+	expect(isChildThread({ relationshipToParent: "subagent" })).toBe(true);
+	// A person's fork or side chat, a top-level thread, and the thread of a scheduled task the agent set up (created
+	// as the agent, with no parent): all the user's business, with memory.
+	expect(isChildThread({ relationshipToParent: "fork" })).toBe(false);
+	expect(isChildThread({ relationshipToParent: null })).toBe(false);
+	expect(isChildThread({ createdBy: "agent", creationSource: "scheduled_task", parentThreadId: null, relationshipToParent: null } as never)).toBe(false);
+	expect(isChildThread(undefined)).toBe(false);
+});
+
+it("a child thread writes no notes: no memory step is sent for it", { timeout: 60_000 }, async () => {
+	const server = await fakeHindsight({ "/memories": () => ({ json: { success: true, bank_id: "b", items_count: 1, async: true } }) });
+	const memory = new Hindsight({ url: server.url, bank: "b" }, log().log);
+	const { harness, conversation, faux } = await harnessWith([memory.extension()]);
+	let child = true;
+	memory.attach(harnessMemoryHost(harness, () => child));
+	let steps = 0;
+	const notes = () => (steps++, fauxAssistantMessage("The user wants a review of every branch."));
+	const turn = async (text: string, answer: string) => {
+		faux.setResponses([fauxAssistantMessage(answer), notes]);
+		await conversation.submit({ type: "input", content: text }, ctx);
+		await conversation.waitForIdle(ctx);
+		await memory.settled();
+	};
+	// A child's turn: its "user" is the agent that prompted it, and its report is what its parent remembers from.
+	await turn("Review commit ad187ea; never commit to the branch.", "APPROVE.");
+	expect(steps).toBe(0);
+	expect(server.seen).toEqual([]);
+	// The same turn in a thread a person started is asked about, and stored.
+	child = false;
+	await turn("Review every branch before it lands, please.", "I will.");
+	expect(steps).toBe(1);
+	expect(server.seen.map((request) => request.path)).toEqual(["/v1/default/banks/b/memories"]);
 });
 
 it("after each turn, the thread is asked what to remember, nothing written to it; the notes, or nothing, are stored as the turn's document", { timeout: 60_000 }, async () => {
@@ -261,7 +338,7 @@ it("the tools recall and reflect in the configured bank", async () => {
 	expect(await run("memory_recall", { query: "drinks" })).toBe("- [2026-11-01] Likes tea.");
 	expect(await run("memory_reflect", { query: "What would they drink?" })).toBe("Probably tea.");
 	expect(server.seen.map((request) => request.path)).toEqual(["/v1/default/banks/b/memories/recall", "/v1/default/banks/b/reflect"]);
-	// The tool searches observations only, as the recall for each message does.
-	expect((server.seen[0]!.body as { types?: string[] }).types).toEqual(["observation"]);
+	// The tool searches observations only, and asks Hindsight to drop what is no help, as the recall that opens a context does.
+	expect(server.seen[0]!.body).toMatchObject({ types: ["observation"], rerank: { prune: true } });
 	expect(memory.tools().map((candidate) => candidate.callers)).toEqual(Array.from({ length: 9 }, () => ["tools"]));
 });

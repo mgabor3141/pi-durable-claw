@@ -205,14 +205,16 @@ Three layers:
 reflect over memory banks, with consolidated observations, and recall by vector, keyword, entity graph and time. It is
 an integration point, like Browserless: you deploy Hindsight, `HINDSIGHT_URL` connects it, and without it there is no
 memory. The harness recalls observations for the message that opens a context, a thread's first or the first after a
-compaction (stored with it, hidden, so the prompt cache holds; later, the agent calls `memory_recall` when it needs to),
-leaving out what the model's context already holds, which it knows from the entry range each stored turn records and
-the ids each recall stores with its block. After each turn, the thread itself is asked what is worth
-remembering (its own next request, with one more message, so the prompt cache answers it); only that answer is stored, so Hindsight extracts from notes rather than
-from transcripts full of passing detail. Scripts get `memory_recall`, `memory_reflect` and the
-page tools (the README's "Memory"). Left to the deployment: the model Hindsight calls, its embedding model,
-where it runs and whether agents share it (one bank each, `HINDSIGHT_BANK`; separate keys need Hindsight's tenant
-extension). Not built: importing past threads.
+compaction (stored with it, hidden, so the prompt cache holds; later, the agent calls `memory_recall` when it needs to).
+Hindsight says what is relevant: it is asked to drop what its decision model judges no help. The harness leaves out what
+the model's context already holds, which it knows from the entry range each stored turn records and the ids each recall
+stores with its block. After each turn, the thread itself is asked what is worth remembering (its own next request, with
+one more message, so the prompt cache answers it); only that answer is stored, so Hindsight extracts from notes rather
+than from transcripts full of passing detail. A child thread (one an agent started for a task) gets no memories and writes
+none: its work reaches memory through its report, in its parent's turn. Scripts get `memory_recall`, `memory_reflect` and the page
+tools (the README's "Memory"). Left to the deployment: the model Hindsight calls, its embedding model, where it runs and
+whether agents share it (one bank each, `HINDSIGHT_BANK`; separate keys need Hindsight's tenant extension). Not built:
+importing past threads.
 
 Today every new conversation starts with the same conventions (global `AGENTS.md`, global skills, cwd, project
 `AGENTS.md` and skills, and the conversation-start time); anything else the agent keeps is files it reads on demand.

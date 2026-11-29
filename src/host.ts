@@ -14,7 +14,7 @@ import { promptUpdateTitle } from "./prompt-update-title.ts";
 import { statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { join } from "node:path";
-import { Hindsight, harnessMemoryHost, hindsightConfig } from "./hindsight.ts";
+import { Hindsight, harnessMemoryHost, hindsightConfig, isChildThread } from "./hindsight.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Registry } from "@earendil-works/pi-durable";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -241,7 +241,8 @@ async function main(): Promise<void> {
 		},
 	});
 	// Recall reads a conversation's model context: what is in it is not recalled again.
-	memory?.attach(harnessMemoryHost(harness));
+	// A child thread gets no memories and writes none (`hindsight.ts`); the bridge knows what a thread is to its parent.
+	memory?.attach(harnessMemoryHost(harness, (conversationId) => isChildThread(late.bridge?.threadOf(conversationId))));
 	// Connect MCP servers before the T3 bridge accepts input, so the first prompt sees their tools.
 	await mcp.start();
 
@@ -319,20 +320,9 @@ async function main(): Promise<void> {
 	// queue goes on.
 	toolRegistry?.install(t3.queuedCommands());
 	// A message that opens a context (a thread's first, or the first after a compaction) gets the memories recalled for
-	// it, as part of it; T3 shows them as a memory_recall row. The run that answers the message asks, not its sender: how
-	// long it took is logged, since the model's answer waits for it.
-	if (memory !== undefined) {
-		toolRegistry?.install(
-			t3.messageContext(async (request) => {
-				const started = performance.now();
-				try {
-					return await memory.recallFor(request);
-				} finally {
-					log.info("memory: recall for a message", { threadId: request.threadId, ms: Math.round(performance.now() - started) });
-				}
-			}),
-		);
-	}
+	// it, as part of it; T3 shows them as a memory_recall row. The run that answers the message asks, not its sender, and
+	// the model's answer waits for it: `recallFor` logs how long.
+	if (memory !== undefined) toolRegistry?.install(t3.messageContext((request) => memory.recallFor(request)));
 
 	// Each thread's priority (T3's "Priority" option) in its requests and compaction summaries, for a model whose
 	// provider sets `compat.vllmPriority` in models.json: the inference gateway takes a lower one sooner.
