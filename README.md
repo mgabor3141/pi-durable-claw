@@ -449,10 +449,13 @@ How it works (`src/hindsight.ts`):
   decision model judges no help to the message (`rerank.prune`; the best match always stays). Without a decision model
   set up for recall, Hindsight only ranks, and the budget is filled with the best it has.
 
-  A later message gets no recall of its own; the agent calls `memory_recall` when it needs to. T3 shows the block
-  right after your message as a `memory_recall` row (no tool ran): how many memories, and exactly what the model was
-  given. The harness logs how long each search took. The bridge waits at most 10 seconds; a failed search becomes a
-  line in the block saying memory could not be searched.
+  A later message gets no recall of its own; the agent calls `memory_recall` when it needs to. After the memories the
+  block names the pages of the memory wiki (up to 50, a folder as a path), or says that there are none yet, so the
+  agent starts every context knowing what the wiki holds: what to read when its topic comes up, and what is missing or
+  doubled. T3 shows the block right after your message as a `memory_recall` row (no tool ran): how many memories and
+  pages, and exactly what the model was given. The harness logs how long each search took. The bridge waits at most 10
+  seconds; a failed search becomes a line in the block saying memory could not be searched, and pages that cannot be
+  listed are left out.
 - **Remembering.** The moment a run has answered, its thread is asked what in the latest turn is worth remembering
   weeks from now, one self-contained statement per line, or `NOTHING`, which is the usual answer. The ask is the
   request the agent would send next, to the same model with the same thinking level, session and options, with one
@@ -474,8 +477,10 @@ How it works (`src/hindsight.ts`):
   harness logs what each step cost (`memory: notes stored for a turn`, `memory: nothing to remember from a turn`: its
   time and its tokens, nearly all of which should be `cacheRead`).
 - **Undo** does not reach memory: the notes of turns that were taken back stay ("Undo and redo" below).
-- **Tools** for scripts, listed in the codemode catalog: `memory_recall` (observations, pruned, as the recall that
-  opens a context), `memory_reflect`, `memory_retain` and the `memory_pages_*` page tools.
+- **Tools** for scripts: `memory_recall` (observations, pruned, as the recall that opens a context), `memory_reflect`,
+  `memory_retain` and the `memory_pages_*` page tools. The codemode catalog lists them under a heading of their own,
+  `## memory`, whose line is what every thread sees of what memory is for: "Long-term memory across conversations,
+  yours to keep in order: search it, correct what is wrong, and keep its wiki of pages current without being asked."
 
   With `memory_retain` the agent stores something itself. Its line in the catalog says when: to correct a memory that
   proved wrong or out of date (the `<memories>` block says so too), and for what is worth keeping from a turn that

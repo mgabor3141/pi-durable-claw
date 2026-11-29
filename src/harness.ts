@@ -9,6 +9,7 @@ import { recordConversationStart, workspaceContextExtension } from "./context.ts
 import { codemodeTimersExtension, timerGlobal } from "./codemode-timers.ts";
 import { codemodeCatalogExtension } from "./codemode-catalog.ts";
 import { preambleExtension } from "./preamble.ts";
+import { MEMORY_NAMESPACE_DESCRIPTION } from "./prompts.ts";
 import { fixedPromptExtension } from "./fixed-prompt.ts";
 import { compactionExtension, type CompactionOptions } from "./compaction.ts";
 import { browserTools, type SharedBrowserProvider } from "./browser.ts";
@@ -92,6 +93,7 @@ const ON_MACHINE: Readonly<Record<string, (args: Record<string, unknown>) => str
 };
 const clip = (text: string) => (text.length > 300 ? `${text.slice(0, 300)}…` : text);
 const machineAware = (tool: ToolRegistration, machines: Machines): ToolRegistration => (ON_MACHINE[tool.name] === undefined ? tool : onMachine(tool, machines));
+const memoryTool = (tool: ToolRegistration): boolean => tool.name.startsWith("memory_");
 
 /**
  * The extensions of the assistant conversation: the preamble, upstream's durable `codemode` extension, and the
@@ -123,7 +125,10 @@ export function harnessExtensions(options: HarnessExtensionOptions = {}): readon
 		preambleExtension(),
 		createCodemodeExtension({ sandbox: codemodeSandbox(), inlineBudget: Number.POSITIVE_INFINITY, globals: [timerGlobal()] }) as Extension,
 		codemodeTimersExtension(),
-		defineExtension({ name: "harness-tools", tools: harnessTools }),
+		// A codemode namespace is the extension that brings the tools, so the memory tools are one of their own: their
+		// heading's line is what a thread always sees of what memory is for.
+		defineExtension({ name: "harness-tools", tools: harnessTools.filter((tool) => !memoryTool(tool)) }),
+		...(harnessTools.some(memoryTool) ? [defineExtension({ name: "memory-tools", namespace: MEMORY_NAMESPACE, tools: harnessTools.filter(memoryTool) })] : []),
 		// A call that uses a machine waits, parked, for the user's approval before it runs.
 		...(machines === undefined ? [] : [machineGate(machines, ON_MACHINE)]),
 		...(options.extraExtensions ?? []),
@@ -137,6 +142,9 @@ export function harnessExtensions(options: HarnessExtensionOptions = {}): readon
 		imageCheckExtension(),
 	];
 }
+
+/** The memory tools (`memory_*`, the host's `extraTools` when memory is on), grouped in codemode's listing. */
+export const MEMORY_NAMESPACE: ToolNamespace = { name: "memory", description: MEMORY_NAMESPACE_DESCRIPTION };
 
 /** The thread tools, grouped in codemode's listing. */
 export const THREAD_NAMESPACE: ToolNamespace = {

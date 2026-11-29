@@ -356,12 +356,29 @@ export const BROWSER_CLOSED_NOTE = "Browser session closed.";
 /* Memory (Hindsight)                                                         */
 /* -------------------------------------------------------------------------- */
 
-/** The block recalled memories arrive in, stored hidden with the user's message they were recalled for. */
-export function memoriesBlock(lines: readonly string[]): string {
+/**
+ * The block recalled memories arrive in, stored hidden with the user's message they were recalled for. After them, the
+ * memory wiki's pages by name (`pages`, and how many `more` there are), so the agent knows at the start of every context
+ * what the wiki holds: what to read when its topic comes up, and what is missing, doubled or misnamed. Left out when
+ * the pages could not be listed.
+ */
+export function memoriesBlock(lines: readonly string[], pages?: { readonly names: readonly string[]; readonly more: number }): string {
+	const wiki =
+		pages === undefined
+			? []
+			: pages.names.length === 0
+				? ["", "Your memory wiki has no pages yet."]
+				: [
+						"",
+						"Your memory wiki has these pages; tools.memory_pages_search finds the ones on a topic, and tools.memory_pages_read gives one in full:",
+						...pages.names.map((name) => `- ${name}`),
+						...(pages.more === 0 ? [] : [`- and ${pages.more} more: tools.memory_pages_list`]),
+					];
 	return [
 		"<memories>",
 		"Recalled from long-term memory for this message. They may be out of date or not apply; the conversation wins where they disagree. When one proves wrong or out of date, store the correction with tools.memory_retain.",
 		...lines,
+		...wiki,
 		"</memories>",
 	].join("\n");
 }
@@ -411,6 +428,10 @@ export const MEMORY_NOTES_NO_TOOLS = "No tools are available in the memory step.
 /** Hindsight's `context` for the notes it stores: what the text is, which steers what it extracts. */
 export const MEMORY_NOTES_CONTEXT =
 	'Notes a personal agent wrote after one turn of its conversation with the user: one statement per line, each something worth remembering. "The user" is the person the agent works for; "the agent" is the assistant itself, and what it says it did is its own account.';
+
+/** The memory tools' line in the catalog (`## memory`): what they are for as a whole, which every thread sees. */
+export const MEMORY_NAMESPACE_DESCRIPTION =
+	"Long-term memory across conversations, yours to keep in order: search it, correct what is wrong, and keep its wiki of pages current without being asked.";
 
 export const MEMORY_PAGES_LIST_DESCRIPTION =
 	"List the memory wiki: its folders and pages, with ids and names. The wiki is yours to keep: each page answers one question, and memory writes it and keeps it current. Look here when a topic comes up, and put it in order when you see a page that doubles another or no longer fits.";

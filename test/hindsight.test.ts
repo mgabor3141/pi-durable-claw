@@ -12,7 +12,8 @@ import { createRegistry, defineExtension, defineTool, Harness } from "@earendil-
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterEach, describe, expect, it } from "vitest";
-import { summaryOf } from "../src/codemode-catalog.ts";
+import { catalogSection, summaryOf } from "../src/codemode-catalog.ts";
+import { harnessExtensions, MEMORY_NAMESPACE } from "../src/harness.ts";
 import { Hindsight, hindsightConfig, isChildThread, recallQuery } from "../src/hindsight.ts";
 import { COMPACTION_SUMMARY_PREFIX, MEMORY_NOTES_CONTEXT, MEMORY_NOTES_NO_TOOLS, MEMORY_RETAIN_CONTEXT } from "../src/prompts.ts";
 import { object } from "../src/schema.ts";
@@ -93,8 +94,17 @@ describe("what a message is searched for with", () => {
 describe("recall for a message", () => {
 	const request = (text: string, more: { opensContext?: boolean; summary?: string } = {}) => ({ threadId: "t", conversationId: 1 as never, text, opensContext: true, ...more, signal: new AbortController().signal });
 
-	it("is the observations Hindsight gives for the message that opens a context; the row says how many", async () => {
+	it("is the observations Hindsight gives for the message that opens a context, then the wiki's pages by name; the row says how many", async () => {
 		const server = await fakeHindsight({
+			// Folders are a path to their pages; an empty folder is not a page.
+			"/knowledge-base/tree": () => ({
+				json: {
+					roots: [
+						{ id: "f1", kind: "folder", name: "People", children: [{ id: "p1", kind: "page", name: "Gábor", description: "Who is Gábor?" }, { id: "f2", kind: "folder", name: "Empty", children: [] }] },
+						{ id: "p2", kind: "page", name: "claw's memory", description: "How does claw remember?" },
+					],
+				},
+			}),
 			"/memories/recall": () => ({
 				json: {
 					results: [
@@ -111,11 +121,23 @@ describe("recall for a message", () => {
 		// All that Hindsight gave, as it gave it: the bridge asks only when the context holds no memories, so nothing here
 		// can be in the context already. The row: no query (it is the message above it) and what the model was given.
 		expect(answer).toEqual({
-			text: "<memories>\nRecalled from long-term memory for this message. They may be out of date or not apply; the conversation wins where they disagree. When one proves wrong or out of date, store the correction with tools.memory_retain.\n- [2026-10-03] The user prefers short answers.\n- [2026-01-01] The user lives in Budapest.\n- No date.\n</memories>",
-			shownAs: { name: "memory_recall", input: { memories: 3 } },
+			text: [
+				"<memories>",
+				"Recalled from long-term memory for this message. They may be out of date or not apply; the conversation wins where they disagree. When one proves wrong or out of date, store the correction with tools.memory_retain.",
+				"- [2026-10-03] The user prefers short answers.",
+				"- [2026-01-01] The user lives in Budapest.",
+				"- No date.",
+				"",
+				"Your memory wiki has these pages; tools.memory_pages_search finds the ones on a topic, and tools.memory_pages_read gives one in full:",
+				"- People/Gábor",
+				"- claw's memory",
+				"</memories>",
+			].join("\n"),
+			shownAs: { name: "memory_recall", input: { memories: 3, pages: 2 } },
 		});
-		expect(infos).toEqual([["memory: recalled for a message", { threadId: "t", ms: expect.any(Number), memories: 3 }]]);
-		const [recall] = server.seen;
+		expect(infos).toEqual([["memory: recalled for a message", { threadId: "t", ms: expect.any(Number), memories: 3, pages: 2 }]]);
+		expect(server.seen.map((seen) => seen.path.split("/").at(-1)).sort()).toEqual(["recall", "tree"]);
+		const recall = server.seen.find((seen) => seen.path.endsWith("/recall"));
 		expect(recall).toMatchObject({ method: "POST", path: "/v1/default/banks/gabor/memories/recall", auth: "Bearer secret-key" });
 		expect((recall!.body.query as string).length).toBe(800);
 		// What is relevant is Hindsight's to say (it is asked to drop what its decision model judges no help), and
@@ -125,27 +147,51 @@ describe("recall for a message", () => {
 	});
 
 	it("after a compaction is searched for with the summary's goal and the message", async () => {
-		const server = await fakeHindsight({ "/memories/recall": () => ({ json: { results: [{ id: "o1", text: "The user wants recall once a context.", type: "observation" }] } }) });
+		const server = await fakeHindsight({ "/knowledge-base/tree": () => ({ json: { roots: [] } }), "/memories/recall": () => ({ json: { results: [{ id: "o1", text: "The user wants recall once a context.", type: "observation" }] } }) });
 		const { log: logger, infos } = log();
 		const memory = new Hindsight({ url: server.url, bank: "b" }, logger);
 		const answer = await memory.recallFor(request("ok", { summary: summarized("Simplify claw's memory.") }));
-		expect(answer?.shownAs).toEqual({ name: "memory_recall", input: { memories: 1 } });
-		expect(server.seen.map((seen) => seen.body.query)).toEqual(["Prior context:\n\nSimplify claw's memory.\n\nok"]);
-		expect(infos).toEqual([["memory: recalled for a message", { threadId: "t", ms: expect.any(Number), memories: 1, goal: true }]]);
+		expect(answer?.shownAs).toEqual({ name: "memory_recall", input: { memories: 1, pages: 0 } });
+		// A wiki without pages is said too: it is the agent's to start.
+		expect(answer?.text.endsWith("- The user wants recall once a context.\n\nYour memory wiki has no pages yet.\n</memories>")).toBe(true);
+		expect(server.seen.flatMap((seen) => (seen.path.endsWith("/recall") ? [seen.body.query] : []))).toEqual(["Prior context:\n\nSimplify claw's memory.\n\nok"]);
+		expect(infos).toEqual([["memory: recalled for a message", { threadId: "t", ms: expect.any(Number), memories: 1, pages: 0, goal: true }]]);
 	});
 
 	it("is nothing when nothing is recalled, and says so when memory cannot be searched", async () => {
 		let status = 200;
-		const server = await fakeHindsight({ "/memories/recall": () => ({ status, json: status === 200 ? { results: [] } : { detail: "database is down" } }) });
+		const server = await fakeHindsight({
+			"/knowledge-base/tree": () => ({ json: { roots: [{ id: "p", kind: "page", name: "Profile" }] } }),
+			"/memories/recall": () => ({ status, json: status === 200 ? { results: [] } : { detail: "database is down" } }),
+		});
 		const { log: logger, warnings } = log();
 		const memory = new Hindsight({ url: server.url, bank: "b" }, logger);
+		// Nothing recalled gives no block, though the wiki has a page: the next message is searched for, and gets both.
 		expect(await memory.recallFor(request("hello"))).toBeUndefined();
-		expect(server.seen).toHaveLength(1);
+		expect(server.seen.filter((seen) => seen.path.endsWith("/recall"))).toHaveLength(1);
 		status = 500;
 		const failed = await memory.recallFor(request("hello"));
 		expect(failed?.text).toMatch(/^<memories>\nLong-term memory could not be searched for this message: .*database is down/);
 		expect(failed?.shownAs).toEqual({ name: "memory_recall", input: { memories: 0 } });
 		expect(warnings).toEqual(["memory: could not be searched for a message"]);
+	});
+
+	it("the memories go without the wiki when its pages cannot be listed, and a long wiki is named up to 50 pages", async () => {
+		let pages: "down" | number = "down";
+		const server = await fakeHindsight({
+			"/knowledge-base/tree": () => (pages === "down" ? { status: 500, json: { detail: "no wiki today" } } : { json: { roots: Array.from({ length: pages }, (_, index) => ({ id: `p${index}`, kind: "page", name: `Page ${index + 1}` })) } }),
+			"/memories/recall": () => ({ json: { results: [{ id: "o1", text: "The user prefers short answers.", type: "observation" }] } }),
+		});
+		const { log: logger, warnings } = log();
+		const memory = new Hindsight({ url: server.url, bank: "b" }, logger);
+		const without = await memory.recallFor(request("what do I like?"));
+		expect(without?.shownAs).toEqual({ name: "memory_recall", input: { memories: 1 } });
+		expect(without?.text.endsWith("- The user prefers short answers.\n</memories>")).toBe(true);
+		expect(warnings).toEqual(["memory: the wiki's pages could not be listed for a message"]);
+		pages = 53;
+		const long = await memory.recallFor(request("what do I like?"));
+		expect(long?.shownAs).toEqual({ name: "memory_recall", input: { memories: 1, pages: 53 } });
+		expect(long?.text.split("\n").slice(-4)).toEqual(["- Page 49", "- Page 50", "- and 3 more: tools.memory_pages_list", "</memories>"]);
 	});
 
 	it("a message that does not open the context, one too short to search with, and one in a child thread are not searched for", async () => {
@@ -350,6 +396,19 @@ it("the page tools list, search, read, create and change pages: a name, a questi
 	const offered = (name: string) => Object.keys((tool(name).parameters as { properties: object }).properties).sort();
 	expect(offered("memory_pages_create")).toEqual(["name", "parentId", "sourceQuery"]);
 	expect(offered("memory_pages_update")).toEqual(["name", "nodeId", "parentId", "sourceQuery"]);
+});
+
+it("the memory tools are a group of their own in the system prompt, under a line that says what memory is for", () => {
+	const memory = new Hindsight({ url: "http://unused", bank: "b" }, log().log);
+	const section = (extensions: ReturnType<typeof harnessExtensions>) => catalogSection(extensions.flatMap((extension) => extension.tools ?? []), extensions)!;
+	const withMemory = section(harnessExtensions({ extraTools: memory.tools() }));
+	expect(MEMORY_NAMESPACE.description).toBe("Long-term memory across conversations, yours to keep in order: search it, correct what is wrong, and keep its wiki of pages current without being asked.");
+	expect(withMemory).toContain(`## memory\n${MEMORY_NAMESPACE.description}\n- memory_recall: Search long-term memory for what is known from earlier conversations: facts about the user, their preferences, decisions and past work.\n- memory_retain: `);
+	// All ten of them, and none left among the other tools.
+	expect(withMemory.slice(withMemory.indexOf("## memory")).split("\n").filter((line) => line.startsWith("- memory_"))).toHaveLength(10);
+	expect(withMemory.slice(0, withMemory.indexOf("## memory"))).not.toContain("memory_");
+	// Without memory there is no such heading.
+	expect(section(harnessExtensions())).not.toContain("## memory");
 });
 
 it("the page tools' lines in the system prompt, and that the wiki is the agent's to keep without being asked", () => {

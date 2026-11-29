@@ -74,6 +74,10 @@ const RECALL_MAX_TOKENS = 1_024;
  * - nothing that is not used: the entities each memory mentions are left out, as Hindsight's coding-agent plugin does.
  */
 const recallOptions = () => ({ types: ["observation"], budget: "mid" as const, rerank: { prune: true }, includeEntities: false });
+/** The wiki's pages named in the block that opens a context; the rest are counted. */
+const PAGES_LISTED_MAX = 50;
+/** How long the block waits for the wiki's pages: without them it goes on with the memories alone. */
+const PAGES_TIMEOUT_MS = 3_000;
 /** Tool calls the memory step may answer before it gives up on the turn. */
 const NOTES_MAX_TOOL_ROUNDS = 2;
 /** How long one memory step may take to write its notes, waiting for the provider included. */
@@ -250,6 +254,8 @@ export class Hindsight {
 		if (search === undefined) return undefined;
 		const started = performance.now();
 		const ms = () => Math.round(performance.now() - started);
+		// Beside the search, not after it: the wiki's pages are one quick read, and the model's answer waits for both.
+		const listed = this.#pages(request.signal);
 		let memories: Recalled[];
 		try {
 			const response = await this.#client.recall(this.config.bank, search.query, { ...recallOptions(), maxTokens: RECALL_MAX_TOKENS, signal: request.signal });
@@ -259,10 +265,36 @@ export class Hindsight {
 			this.#log.warn("memory: could not be searched for a message", { threadId: request.threadId, ms: ms(), error: (error as Error).message });
 			return { text: memoriesUnavailable((error as Error).message), shownAs: { name: "memory_recall", input: { memories: 0 } } };
 		}
+		// Nothing recalled gives no block, wiki or not: the next message is searched for, and gets both.
+		const pages = memories.length === 0 ? undefined : await listed;
+		const count: { pages?: number } = pages === undefined ? {} : { pages: pages.names.length + pages.more };
 		// How long the model's answer waited, and whether the search was for more than the message.
-		this.#log.info("memory: recalled for a message", { threadId: request.threadId, ms: ms(), memories: memories.length, ...(search.goal ? { goal: true } : {}) });
+		this.#log.info("memory: recalled for a message", { threadId: request.threadId, ms: ms(), memories: memories.length, ...count, ...(search.goal ? { goal: true } : {}) });
 		if (memories.length === 0) return undefined;
-		return { text: memoriesBlock(memories.map(memoryLine)), shownAs: { name: "memory_recall", input: { memories: memories.length } } };
+		return { text: memoriesBlock(memories.map(memoryLine), pages), shownAs: { name: "memory_recall", input: { memories: memories.length, ...(count.pages === undefined ? {} : { pages: count.pages }) } } };
+	}
+
+	/**
+	 * The wiki's pages by name, folders as a path, for the block that opens a context: what is always in front of the
+	 * agent is what it keeps in order. `undefined` when they could not be listed in time, which is logged and no more.
+	 */
+	async #pages(stopped: AbortSignal): Promise<{ names: string[]; more: number } | undefined> {
+		type Node = { readonly kind: string; readonly name: string; readonly children?: readonly Node[] | null };
+		try {
+			const tree = await this.#client.getKnowledgeBaseTree(this.config.bank, { signal: signalWithin(PAGES_TIMEOUT_MS, stopped) });
+			const names: string[] = [];
+			const walk = (nodes: readonly Node[] | null | undefined, path: readonly string[]): void => {
+				for (const node of nodes ?? []) {
+					if (node.kind === "page") names.push([...path, node.name].join("/"));
+					walk(node.children, [...path, node.name]);
+				}
+			};
+			walk(tree.roots as readonly Node[], []);
+			return { names: names.slice(0, PAGES_LISTED_MAX), more: Math.max(0, names.length - PAGES_LISTED_MAX) };
+		} catch (error) {
+			if (!stopped.aborted) this.#log.warn("memory: the wiki's pages could not be listed for a message", { error: (error as Error).message });
+			return undefined;
+		}
 	}
 
 	/** Wait for the memory steps in flight (tests). */
