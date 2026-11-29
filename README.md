@@ -426,14 +426,22 @@ the request fails, the tool returns the backend error instead of inventing a res
 
 The browser is for interaction, not reading. `web_fetch` is the cheap, stateless path and should be the default;
 use the browser when a page needs clicks, typing, JavaScript, a screenshot, or a short interactive test. A
-screenshot result is an image block; call `image(shot)` in the same codemode script to attach it. One page
-is kept per conversation, a T3 preview tab that stays while viewed. The bridge sweeps tabs with no viewer after thirty minutes when an agent opened them, or twenty-four hours when the user did; a viewed tab is kept. Browserless's session timer is effectively off, and the browser closes after three days with no tabs and no fetch. Local HTML is served from the workspace (for example `python3 -m http.server`) and opened by URL like any other page.
+screenshot result is an image block; call `image(shot)` in the same codemode script to attach it.
+
+Each `browser_open` opens another T3 preview tab, up to four per thread: the thread's other pages stay open, and one
+open too many is refused with the list of what is open. A page is closed only by `browser_close`, by the user, by the
+bridge's sweep or with the browser. A call that fails or runs out of time leaves its page as it is, and a call on a
+page that is gone says why it went and where it was. Calls on one page run in the order they were made; pages do not
+wait for each other. A read (`browser_open`, `browser_act`, `browser_snapshot`) waits up to four seconds for the page
+to settle (no navigation under way, no young script or data request unanswered, the same text for half a second) and
+returns `notes` beside the text: still loading or changing, almost no text, an error status, a bot check, a consent
+dialog (`src/browser-page.ts`). The bridge sweeps tabs with no viewer after thirty minutes when an agent opened them, or twenty-four hours when the user did; a viewed tab is kept. Browserless's session timer is effectively off, and the browser closes after three days with no tabs and no fetch. Local HTML is served from the workspace (for example `python3 -m http.server`) and opened by URL like any other page.
 
 When `BROWSERLESS_URL` is set, the bridge also offers T3's in-app Browser panel: it advertises
 `serverBrowser`, implements `preview.*` and `subscribePreviewEvents`, and serves `/api/preview-stream/ws`
 from the same Browserless Chromium. T3's panel opens a tab, receives JPEG frames and forwards pointer and
 keyboard input, so the same browser is visible and controllable from the web or mobile client. A URL passed to
-`browser_open` is opened in that same T3 preview tab; the tab is visible in the Browser panel. The agent and the user operate one page. If the preview browser does not answer, `browser_open` fails with its
+`browser_open` is opened as a T3 preview tab, visible in the Browser panel: the agent and the user operate the same pages. If the preview browser does not answer, `browser_open` fails with its
 error; there is no other browser to fall back to. This is a live view, not a page reader.
 
 The harness holds the only connection to Browserless (`src/browser-broker.ts`); the preview and the fetch fallback
@@ -862,7 +870,8 @@ ends it after that long (pi-durable's codemode; it does not use the sandbox's 5-
   agent sees it as interrupted.
 - Experimental: pi-durable and the T3 bridge are pre-release and pinned to specific commits.
 - `web_fetch` uses a local reader that extracts main content; JavaScript-heavy and anti-bot pages may still fail or return partial text. It returns the complete page; the codemode output limit decides how much the model sees.
-- The browser keeps no login profile. Live view and human takeover are available through T3's Browser panel
+- The browser keeps logins only in the profile directory you give Browserless (above); without one they end with the
+  browser. Live view and human takeover are available through T3's Browser panel
   when `BROWSERLESS_URL` is set; a CAPTCHA, 2FA prompt or payment step that needs you stays blocked.
 - The preview panel serves one page per tab and has no profile store, upload/download or file chooser.
 

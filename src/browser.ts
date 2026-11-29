@@ -1,28 +1,47 @@
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineTool, type ConversationId, type ToolRegistration } from "@earendil-works/pi-durable";
-import type { Page } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { assertFetchableUrl } from "./web.ts";
+import { pageNotes, readPage, watchPage, type PageActivity, type PageRead } from "./browser-page.ts";
 import {
 	BROWSER_ACT_TOOL_DESCRIPTION,
 	BROWSER_CLOSE_TOOL_DESCRIPTION,
 	BROWSER_CLOSED_NOTE,
+	BROWSER_GONE,
+	BROWSER_MAX_PAGES,
+	BROWSER_NOTES,
 	BROWSER_OPEN_TOOL_DESCRIPTION,
 	BROWSER_SCREENSHOT_NOTE,
 	BROWSER_SCREENSHOT_TOOL_DESCRIPTION,
 	BROWSER_SNAPSHOT_TOOL_DESCRIPTION,
+	browserAlreadyClosedNote,
+	browserCallTimedOut,
+	browserLoadFailed,
+	browserNoSuchPage,
+	browserPageGone,
 	browserSnapshotPrompt,
+	browserTooManyPages,
 	browserTruncationNote,
+	type BrowserPageName,
 } from "./prompts.ts";
 import { arr, bool, int, opt, str, union } from "@earendil-works/pi-schema";
 import { literal, object } from "./schema.ts";
 import { settingList } from "./env.ts";
 
 /**
- * An interactive browser for the workspace agent: the agent's page is a tab of T3's preview browser (Browserless
- * Chromium, attached by the bridge), the same page the user sees in the Browser panel. This module holds one page per
- * conversation and closes it after its maximum age. It is deliberately not the page reader: `web_fetch` is the cheap,
- * stateless path for reading, and this is for pages that need clicking, typing, JavaScript or a screenshot. Without
- * the preview browser there is no browser: the host does not offer these tools.
+ * An interactive browser for the workspace agent: the agent's pages are tabs of T3's preview browser (the Chromium the
+ * harness's broker holds the one connection to, `browser-broker.ts`), the same pages the user sees in the Browser
+ * panel. It is deliberately not the page reader: `web_fetch` is the cheap, stateless path for reading, and this is for
+ * pages that need clicking, typing, JavaScript or a screenshot. Without the preview browser there is no browser: the
+ * host does not offer these tools.
+ *
+ * This module holds a thread's pages and nothing else of the browser. What it promises the agent:
+ * - A page is closed only by `browser_close`, by the user, by the bridge's sweep (a tab nobody views or uses), or with
+ *   the browser. Opening a page closes no other, and a call that fails or runs out of time leaves its page open. There
+ *   is no timer here: the bridge, which knows who is watching, owns a tab's lifetime.
+ * - A call on a page that is gone says why it went and where it was.
+ * - Calls on one page run one at a time; pages do not wait for each other.
+ * - A read waits for the page's text to stop changing, and says what it saw of the page's state (`browser-page.ts`).
  */
 // Browser-only allowlist for local dev servers (normally "workspace"). The page
 // reader never sees this; web_fetch keeps rejecting all internal hosts.
@@ -30,16 +49,21 @@ const LOCAL_HOSTS = settingList(process.env, "BROWSER_LOCAL_HOSTS");
 
 const NAVIGATION_TIMEOUT_MS = 45_000;
 const ACTION_TIMEOUT_MS = 15_000;
-const OPEN_TIMEOUT_MS = 75_000;
+// The bridge gives an agent's open 60 s and closes the tab itself when that runs out. This waits longer, so a tab is
+// never given up here while the bridge is still opening it (it would stay in the panel with nobody holding it).
+const SHARED_OPEN_TIMEOUT_MS = 70_000;
+const OPEN_TIMEOUT_MS = 100_000;
 const TOOL_TIMEOUT_MS = 60_000;
-const SHARED_OPEN_TIMEOUT_MS = 50_000;
 const CLOSE_TIMEOUT_MS = 10_000;
-const MAX_SESSION_AGE_MS = 1_800_000;
 const MAX_MESSAGE_CHARS = 10_000;
 const MAX_SNAPSHOT_CHARS = 20_000;
 const MAX_CONSOLE_LINES = 30;
 const MAX_SCREENSHOT_BYTES = 4_000_000;
 const MAX_EVALUATE_CHARS = 20_000;
+/** How long a bot wall's interstitial (Cloudflare's "Just a moment") gets to let the browser through by itself. */
+const INTERSTITIAL_MS = 8_000;
+/** How many pages that went away are remembered, so a call on one can say what happened to it. */
+const REMEMBERED_GONE = 64;
 
 export interface BrowserSnapshot {
 	readonly sessionId: string;
@@ -48,6 +72,10 @@ export interface BrowserSnapshot {
 	readonly text: string;
 	readonly truncated: boolean;
 	readonly console: readonly string[];
+	/** The HTTP status the page was served with, when the browser says. */
+	readonly status?: number;
+	/** What to know about the page before trusting the text: the harness's words, never the page's. */
+	readonly notes: readonly string[];
 	/** Results of evaluate actions from this call, if any. */
 	readonly evaluated?: string;
 }
@@ -59,9 +87,22 @@ interface BrowserSession {
 	readonly closeShared: () => Promise<void>;
 	readonly touchShared: () => void;
 	readonly logs: string[];
-	readonly createdAt: number;
-	maxTimer: NodeJS.Timeout | undefined;
+	/** The calls on this page, one after another. */
+	queue: Promise<void>;
+	/** The page's requests since it was taken: what a read waits for. */
+	readonly activity: PageActivity;
+	/** Where the page was when it was last read. */
+	url: string;
+	crashed: boolean;
 	closed: boolean;
+}
+
+/** A page that is gone: why, when this module closed it; otherwise its browser, which tells a lost browser from a closed tab. */
+interface GonePage {
+	readonly conversationId: ConversationId;
+	readonly url: string;
+	readonly why: string | undefined;
+	readonly browser: Browser | undefined;
 }
 
 /** A page owned elsewhere (T3's preview browser) and a way to close it. */
@@ -75,24 +116,34 @@ export interface SharedBrowserPage {
 /** Resolve a conversation's URL to a page of the user's T3 preview, or undefined when the conversation has no thread. */
 export type SharedBrowserProvider = (conversationId: ConversationId, url: string) => Promise<SharedBrowserPage | undefined>;
 
+export interface BrowserSessionsOptions {
+	/** How a page is read (tests). */
+	readonly read?: typeof readPage;
+	readonly maxPages?: number;
+	readonly toolTimeoutMs?: number;
+	readonly sharedOpenTimeoutMs?: number;
+	readonly openTimeoutMs?: number;
+	readonly interstitialMs?: number;
+}
+
 function browserUrl(value: string): string {
 	return assertFetchableUrl(value, { allowHosts: LOCAL_HOSTS });
 }
 
-function timeoutError(what: string, ms: number): Error {
-	const error = new Error(`${what} timed out after ${String(ms)} ms`);
-	error.name = "TimeoutError";
-	return error;
-}
-
-function isToolTimeout(error: unknown): boolean {
-	return error instanceof Error && error.name === "TimeoutError";
+/** One of this module's own limits ran out: not a page's navigation and not an action's wait, which are the page's answers. */
+class CallTimeout extends Error {
+	readonly ms: number;
+	constructor(what: string, ms: number) {
+		super(`${what} timed out after ${String(ms)} ms`);
+		this.name = "TimeoutError";
+		this.ms = ms;
+	}
 }
 
 /** A dead browser target can leave a Playwright promise pending forever; bound every public tool call. */
 function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
 	return new Promise<T>((resolve, reject) => {
-		const timer = setTimeout(() => reject(timeoutError(what, ms)), ms);
+		const timer = setTimeout(() => reject(new CallTimeout(what, ms)), ms);
 		timer.unref();
 		promise.then(
 			(value) => {
@@ -117,18 +168,54 @@ function recordLog(session: BrowserSession, line: string): void {
 	if (session.logs.length > MAX_CONSOLE_LINES) session.logs.splice(0, session.logs.length - MAX_CONSOLE_LINES);
 }
 
+/** Where a page is, for a message; a page object that no longer answers has no address. */
+function addressOf(page: Page): string {
+	try {
+		return page.url();
+	} catch {
+		return "";
+	}
+}
+
+function browserOf(page: Page): Browser | undefined {
+	try {
+		return page.context().browser() ?? undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** A navigation that brought no page: the tab is still blank, or shows the browser's own error page. */
+function notLoaded(url: string): boolean {
+	return url === "" || url === "about:blank" || url.startsWith("chrome-error://");
+}
+
 /**
- * One page per conversation: a T3 preview tab, in the browser the harness's broker holds the one connection to
+ * A thread's pages: T3 preview tabs, in the browser the harness's broker holds the one connection to
  * (`browser-broker.ts`). Browserless's timeout is the unavoidable backstop if this process dies.
  */
 export class BrowserSessions {
 	private readonly sessions = new Map<string, BrowserSession>();
-	private readonly byConversation = new Map<ConversationId, string>();
+	/** Opens in flight, by conversation: they count toward its limit before their pages exist. */
+	private readonly opening = new Map<ConversationId, number>();
+	private readonly gone = new Map<string, GonePage>();
 	private shared: () => SharedBrowserProvider | undefined;
+	private readonly reader: typeof readPage;
+	private readonly maxPages: number;
+	private readonly toolTimeoutMs: number;
+	private readonly sharedOpenTimeoutMs: number;
+	private readonly openTimeoutMs: number;
+	private readonly interstitialMs: number;
 
 	/** `shared`: T3's preview browser, read at each open (it exists once the bridge is attached). */
-	constructor(shared: () => SharedBrowserProvider | undefined = () => undefined) {
+	constructor(shared: () => SharedBrowserProvider | undefined = () => undefined, options: BrowserSessionsOptions = {}) {
 		this.shared = shared;
+		this.reader = options.read ?? readPage;
+		this.maxPages = options.maxPages ?? BROWSER_MAX_PAGES;
+		this.toolTimeoutMs = options.toolTimeoutMs ?? TOOL_TIMEOUT_MS;
+		this.sharedOpenTimeoutMs = options.sharedOpenTimeoutMs ?? SHARED_OPEN_TIMEOUT_MS;
+		this.openTimeoutMs = options.openTimeoutMs ?? OPEN_TIMEOUT_MS;
+		this.interstitialMs = options.interstitialMs ?? INTERSTITIAL_MS;
 	}
 
 	/** Use this provider from now on (tests). */
@@ -136,29 +223,67 @@ export class BrowserSessions {
 		this.shared = () => provider;
 	}
 
+	/** Open one more page for the conversation. No other page is touched, whatever happens to this one. */
 	async open(
 		conversationId: ConversationId,
 		options: { url: string; waitMs?: number; maxChars?: number },
 	): Promise<BrowserSnapshot> {
+		// Before anything is opened: an address the browser may not load costs nothing.
+		const url = browserUrl(options.url);
+		const open = this.pagesOf(conversationId);
+		const opening = this.opening.get(conversationId) ?? 0;
+		if (open.length + opening >= this.maxPages) throw new Error(browserTooManyPages(this.maxPages, open.map(nameOf)));
+		this.opening.set(conversationId, opening + 1);
+		const work = this.#open(conversationId, url, options);
 		try {
-			return await withTimeout(this.#open(conversationId, options), OPEN_TIMEOUT_MS, "browser_open");
+			return await withTimeout(work, this.openTimeoutMs, "browser_open");
 		} catch (error) {
-			void withTimeout(this.closeConversation(conversationId), CLOSE_TIMEOUT_MS, "browser session close").catch(() => undefined);
+			// A page that still arrives after this call gave up is nobody's: close it, do not leave it in the panel.
+			if (error instanceof CallTimeout) void work.then((late) => this.#closeLate(late.sessionId), () => undefined);
+			throw error;
+		} finally {
+			const left = (this.opening.get(conversationId) ?? 1) - 1;
+			if (left <= 0) this.opening.delete(conversationId);
+			else this.opening.set(conversationId, left);
+		}
+	}
+
+	async #open(conversationId: ConversationId, url: string, options: { waitMs?: number; maxChars?: number }): Promise<BrowserSnapshot> {
+		// The page is T3's preview tab, the one the user sees; there is no other browser, so a failure here is the answer.
+		const provider = this.shared();
+		if (provider === undefined) throw new Error("The browser is not ready: T3's preview browser has not attached yet.");
+		const pending = provider(conversationId, url);
+		let shared: SharedBrowserPage | undefined;
+		try {
+			shared = await withTimeout(pending, this.sharedOpenTimeoutMs, "T3 preview browser open");
+		} catch (error) {
+			if (error instanceof CallTimeout) void pending.then((late) => late?.close(), () => undefined).catch(() => undefined);
+			throw error;
+		}
+		if (shared === undefined) throw new Error("This conversation is not a T3 thread, so it has no browser panel to open a page in.");
+		const session = this.adopt(conversationId, shared);
+		try {
+			if (options.waitMs !== undefined && options.waitMs > 0) await session.page.waitForTimeout(Math.min(options.waitMs, 10_000));
+			const limit = snapshotLimit(options.maxChars);
+			// A tab that is still blank brought nothing: there is nothing to wait for.
+			const read = notLoaded(addressOf(session.page)) ? await this.reader(session.page, limit, { settleMs: 0 }) : await this.arrive(session, limit);
+			// The bridge reports a failed first load to the panel, not to us: the tab it hands over is blank, or shows
+			// the browser's error page. That is a failed open, and the tab is of no use to anyone.
+			if (notLoaded(read.url)) throw new Error(browserLoadFailed(url, read.text));
+			return this.snapshotOf(session, read, limit, true);
+		} catch (error) {
+			await this.closeSession(session, BROWSER_GONE.openFailed);
 			throw error;
 		}
 	}
 
-	async #open(
-		conversationId: ConversationId,
-		options: { url: string; waitMs?: number; maxChars?: number },
-	): Promise<BrowserSnapshot> {
-		await withTimeout(this.closeConversation(conversationId), CLOSE_TIMEOUT_MS, "browser session close").catch(() => undefined);
-		const targetUrl = browserUrl(options.url);
-		// The page is T3's preview tab, the one the user sees; there is no other browser, so a failure here is the answer.
-		const provider = this.shared();
-		if (provider === undefined) throw new Error("The browser is not ready: T3's preview browser has not attached yet.");
-		const shared = await withTimeout(provider(conversationId, targetUrl), SHARED_OPEN_TIMEOUT_MS, "T3 preview browser open");
-		if (shared === undefined) throw new Error("This conversation is not a T3 thread, so it has no browser panel to open a page in.");
+	async #closeLate(sessionId: string): Promise<void> {
+		const session = this.sessions.get(sessionId);
+		if (session !== undefined) await this.closeSession(session, BROWSER_GONE.openFailed);
+	}
+
+	/** Take a page the bridge opened: watch what happens to it, and keep it until it closes. */
+	private adopt(conversationId: ConversationId, shared: SharedBrowserPage): BrowserSession {
 		const page = shared.page;
 		const session: BrowserSession = {
 			id: shared.id,
@@ -167,35 +292,28 @@ export class BrowserSessions {
 			closeShared: () => shared.close(),
 			touchShared: () => shared.touch(),
 			logs: [],
-			createdAt: Date.now(),
-			maxTimer: undefined,
+			queue: Promise.resolve(),
+			activity: watchPage(page),
+			url: addressOf(page),
+			crashed: false,
 			closed: false,
 		};
-		try {
-			page.setDefaultTimeout(ACTION_TIMEOUT_MS);
-			page.on("console", (message) => {
-				if (message.type() === "error" || message.type() === "warning") recordLog(session, `${message.type()}: ${message.text()}`);
-			});
-			page.on("pageerror", (error) => recordLog(session, `pageerror: ${error.message}`));
-			page.on("dialog", (dialog) => {
-				recordLog(session, `dialog (${dialog.type()}): ${dialog.message()}`);
-				void dialog.dismiss().catch(() => undefined);
-			});
-			page.on("close", () => {
-				session.closed = true;
-				if (session.maxTimer !== undefined) clearTimeout(session.maxTimer);
-				this.forget(session);
-			});
-			if (options.waitMs !== undefined && options.waitMs > 0) await page.waitForTimeout(Math.min(options.waitMs, 10_000));
-
-			this.sessions.set(session.id, session);
-			this.byConversation.set(conversationId, session.id);
-			this.armTimers(session);
-			return this.snapshot(session, options.maxChars);
-		} catch (error) {
-			await shared.close().catch(() => undefined);
-			throw error;
-		}
+		page.setDefaultTimeout(ACTION_TIMEOUT_MS);
+		page.on("console", (message) => {
+			if (message.type() === "error" || message.type() === "warning") recordLog(session, `${message.type()}: ${message.text()}`);
+		});
+		page.on("pageerror", (error) => recordLog(session, `pageerror: ${error.message}`));
+		page.on("dialog", (dialog) => {
+			recordLog(session, `dialog (${dialog.type()}): ${dialog.message()}`);
+			void dialog.dismiss().catch(() => undefined);
+		});
+		page.on("crash", () => {
+			session.crashed = true;
+		});
+		// Closed by someone else: the user, the bridge's sweep, or the browser going away.
+		page.on("close", () => this.forget(session, session.crashed ? BROWSER_GONE.crashed : undefined));
+		this.sessions.set(session.id, session);
+		return session;
 	}
 
 	async act(
@@ -204,132 +322,138 @@ export class BrowserSessions {
 		actions: readonly BrowserAction[],
 		maxChars?: number,
 	): Promise<BrowserSnapshot> {
-		try {
-			return await withTimeout(this.#act(conversationId, sessionId, actions, maxChars), TOOL_TIMEOUT_MS, "browser_act");
-		} catch (error) {
-			// An action timeout is a normal page result; the session is still usable. Only a hard tool timeout
-			// means the page may be wedged enough to close it.
-			if (isToolTimeout(error)) void withTimeout(this.closeConversation(conversationId), CLOSE_TIMEOUT_MS, "browser session close").catch(() => undefined);
-			throw error;
-		}
-	}
-
-	async #act(
-		conversationId: ConversationId,
-		sessionId: string,
-		actions: readonly BrowserAction[],
-		maxChars?: number,
-	): Promise<BrowserSnapshot> {
-		const session = this.require(conversationId, sessionId);
-		this.touch(session);
-		const evaluated: string[] = [];
-		for (const [index, action] of actions.entries()) {
-			try {
-				const value = await this.perform(session, action);
-				if (action.action === "evaluate") evaluated.push(clip(evaluateResult(value), MAX_EVALUATE_CHARS).text);
-			} catch (error) {
-				throw new Error(`action ${index + 1} (${action.action}) failed: ${error instanceof Error ? error.message : String(error)}`);
+		return this.use(conversationId, sessionId, "browser_act", async (session) => {
+			const evaluated: string[] = [];
+			for (const [index, action] of actions.entries()) {
+				try {
+					const value = await this.perform(session, action);
+					if (action.action === "evaluate") evaluated.push(clip(evaluateResult(value), MAX_EVALUATE_CHARS).text);
+				} catch (error) {
+					// An action's own timeout is a normal page result, and the page stays as it is.
+					throw new Error(`action ${index + 1} (${action.action}) failed: ${error instanceof Error ? error.message : String(error)}`);
+				}
 			}
-		}
-		await session.page.waitForTimeout(100);
-		const snapshot = await this.snapshot(session, maxChars);
-		return evaluated.length === 0 ? snapshot : { ...snapshot, evaluated: clip(evaluated.join("\n\n"), MAX_EVALUATE_CHARS).text };
+			const limit = snapshotLimit(maxChars);
+			// Where the actions went to another address, the page may first show a bot wall's interstitial.
+			const went = actions.some((action) => action.action === "goto" || action.action === "back" || action.action === "forward" || action.action === "reload");
+			const snapshot = this.snapshotOf(session, went ? await this.arrive(session, limit) : await this.reader(session.page, limit, { activity: session.activity }), limit, false);
+			return evaluated.length === 0 ? snapshot : { ...snapshot, evaluated: clip(evaluated.join("\n\n"), MAX_EVALUATE_CHARS).text };
+		});
 	}
 
 	async read(conversationId: ConversationId, sessionId: string, maxChars?: number): Promise<BrowserSnapshot> {
-		try {
-			return await withTimeout(this.#read(conversationId, sessionId, maxChars), TOOL_TIMEOUT_MS, "browser_snapshot");
-		} catch (error) {
-			if (isToolTimeout(error)) void withTimeout(this.closeConversation(conversationId), CLOSE_TIMEOUT_MS, "browser session close").catch(() => undefined);
-			throw error;
-		}
-	}
-
-	async #read(conversationId: ConversationId, sessionId: string, maxChars?: number): Promise<BrowserSnapshot> {
-		const session = this.require(conversationId, sessionId);
-		this.touch(session);
-		return this.snapshot(session, maxChars);
+		return this.use(conversationId, sessionId, "browser_snapshot", (session) => this.snapshot(session, maxChars));
 	}
 
 	async screenshot(conversationId: ConversationId, sessionId: string): Promise<Buffer> {
+		return this.use(conversationId, sessionId, "browser_screenshot", (session) => session.page.screenshot({ type: "png", fullPage: true }));
+	}
+
+	/** Close a page. Returns why it was gone already, when it was. */
+	async close(conversationId: ConversationId, sessionId: string): Promise<string | undefined> {
+		const session = this.sessions.get(sessionId);
+		if (session !== undefined && session.conversationId === conversationId) {
+			// Not in the page's queue: a page stuck in a call must still close.
+			await this.closeSession(session, BROWSER_GONE.closed);
+			return undefined;
+		}
+		const gone = this.gone.get(sessionId);
+		if (gone === undefined || gone.conversationId !== conversationId) throw new Error(this.missing(conversationId, sessionId));
+		return whyGone(gone);
+	}
+
+	/** The conversation's open pages, in the order they were opened. */
+	private pagesOf(conversationId: ConversationId): BrowserSession[] {
+		return [...this.sessions.values()].filter((session) => session.conversationId === conversationId);
+	}
+
+	/** What to say about a page that is not there: what happened to it if it was this conversation's, or what is open. */
+	private missing(conversationId: ConversationId, sessionId: string): string {
+		const gone = this.gone.get(sessionId);
+		if (gone !== undefined && gone.conversationId === conversationId) return browserPageGone(sessionId, whyGone(gone), gone.url);
+		return browserNoSuchPage(sessionId, this.pagesOf(conversationId).map(nameOf));
+	}
+
+	/**
+	 * Run one call on a page: after the calls made on it before, within the tool's time. The page outlives the call
+	 * whatever its end: only its own close ends it.
+	 */
+	private async use<T>(conversationId: ConversationId, sessionId: string, what: string, work: (session: BrowserSession) => Promise<T>): Promise<T> {
+		const session = this.sessions.get(sessionId);
+		if (session === undefined || session.conversationId !== conversationId) throw new Error(this.missing(conversationId, sessionId));
+		const turn = session.queue.then(() => {
+			// It may have closed while this call waited its turn.
+			if (session.closed) throw new Error(this.missing(conversationId, sessionId));
+			session.touchShared();
+			return withTimeout(work(session), this.toolTimeoutMs, what);
+		});
+		session.queue = turn.then(
+			() => undefined,
+			() => undefined,
+		);
 		try {
-			return await withTimeout(this.#screenshot(conversationId, sessionId), TOOL_TIMEOUT_MS, "browser_screenshot");
+			return await turn;
 		} catch (error) {
-			if (isToolTimeout(error)) void withTimeout(this.closeConversation(conversationId), CLOSE_TIMEOUT_MS, "browser session close").catch(() => undefined);
+			// Closed under the call (the user closed the tab, the browser went away): say that, not what Playwright says.
+			if (session.closed) throw new Error(this.missing(conversationId, sessionId));
+			if (error instanceof CallTimeout) throw new Error(browserCallTimedOut(what, error.ms));
 			throw error;
 		}
 	}
 
-	async #screenshot(conversationId: ConversationId, sessionId: string): Promise<Buffer> {
-		const session = this.require(conversationId, sessionId);
-		this.touch(session);
-		return session.page.screenshot({ type: "png", fullPage: true });
-	}
-
-	async close(conversationId: ConversationId, sessionId: string): Promise<void> {
-		try {
-			await withTimeout(this.#close(conversationId, sessionId), CLOSE_TIMEOUT_MS, "browser_close");
-		} catch (error) {
-			if (isToolTimeout(error)) void withTimeout(this.closeConversation(conversationId), CLOSE_TIMEOUT_MS, "browser session close").catch(() => undefined);
-			throw error;
+	/**
+	 * Read a page that has just gone to an address. A bot wall's interstitial may let the browser through by itself in a
+	 * few seconds: it gets them, a look a second, and the page behind it is what is read. Nothing is clicked or solved;
+	 * one that stays is reported as what it is.
+	 */
+	private async arrive(session: BrowserSession, limit: number): Promise<PageRead> {
+		const deadline = Date.now() + this.interstitialMs;
+		let read = await this.reader(session.page, limit, { activity: session.activity });
+		while (read.challenge?.kind === "interstitial" && Date.now() < deadline && !session.closed) {
+			await new Promise((resolve) => setTimeout(resolve, 1_000));
+			read = await this.reader(session.page, limit, { activity: session.activity, settleMs: 1_500 });
 		}
+		return read;
 	}
 
-	async #close(conversationId: ConversationId, sessionId: string): Promise<void> {
-		const session = this.sessions.get(sessionId);
-		if (session === undefined || session.conversationId !== conversationId) throw new Error(`no browser session ${sessionId}`);
-		await this.closeSession(session);
+	private async snapshot(session: BrowserSession, maxChars?: number): Promise<BrowserSnapshot> {
+		const limit = snapshotLimit(maxChars);
+		return this.snapshotOf(session, await this.reader(session.page, limit, { activity: session.activity }), limit, false);
 	}
 
-	private require(conversationId: ConversationId, sessionId: string): BrowserSession {
-		const session = this.sessions.get(sessionId);
-		if (session === undefined || session.conversationId !== conversationId) throw new Error(`no browser session ${sessionId}; call browser_open first`);
-		return session;
-	}
-
-	private async snapshot(session: BrowserSession, maxChars = MAX_SNAPSHOT_CHARS): Promise<BrowserSnapshot> {
-		const limit = Math.max(1, Math.min(maxChars, 100_000));
-		const text = await session.page.locator("body").innerText().catch(() => "");
-		const title = await session.page.title().catch(() => "");
-		const clipped = clip(text.trim(), limit);
+	private snapshotOf(session: BrowserSession, read: PageRead, limit: number, opened: boolean): BrowserSnapshot {
+		session.url = read.url;
+		// A new page's result names the thread's other pages: what is open is never a guess.
+		const others = opened ? this.pagesOf(session.conversationId).filter((other) => other !== session) : [];
 		return {
 			sessionId: session.id,
-			url: session.page.url(),
-			title,
-			text: clipped.text,
-			truncated: clipped.truncated,
+			url: read.url,
+			title: read.title,
+			text: read.chars > limit ? `${read.text}\n\n${browserTruncationNote(limit, read.chars)}` : read.text,
+			truncated: read.chars > limit,
 			console: session.logs.slice(-MAX_CONSOLE_LINES),
+			...(read.status > 0 ? { status: read.status } : {}),
+			notes: [...pageNotes(read), ...(others.length === 0 ? [] : [BROWSER_NOTES.others(others.map(nameOf))])],
 		};
 	}
 
-	private armTimers(session: BrowserSession): void {
-		// A T3 preview tab has a human viewer, so it has no idle timer; the bridge's own sweep closes abandoned tabs.
-		session.maxTimer = setTimeout(() => void this.closeSession(session), MAX_SESSION_AGE_MS);
-		session.maxTimer.unref();
-	}
-
-	private touch(session: BrowserSession): void {
-		session.touchShared();
-	}
-
-	private async closeConversation(conversationId: ConversationId): Promise<void> {
-		const id = this.byConversation.get(conversationId);
-		if (id === undefined) return;
-		const session = this.sessions.get(id);
-		if (session !== undefined) await this.closeSession(session);
-	}
-
-	private async closeSession(session: BrowserSession): Promise<void> {
-		if (session.maxTimer !== undefined) clearTimeout(session.maxTimer);
-		this.forget(session);
+	private async closeSession(session: BrowserSession, why: string): Promise<void> {
 		if (session.closed) return;
-		session.closed = true;
+		this.forget(session, why);
 		await withTimeout(session.closeShared(), CLOSE_TIMEOUT_MS, "T3 preview tab close").catch(() => undefined);
 	}
 
-	private forget(session: BrowserSession): void {
+	/** The page is gone: remember where it was and why, for the call that still names it. */
+	private forget(session: BrowserSession, why: string | undefined): void {
+		if (session.closed) return;
+		session.closed = true;
 		this.sessions.delete(session.id);
-		if (this.byConversation.get(session.conversationId) === session.id) this.byConversation.delete(session.conversationId);
+		const url = addressOf(session.page);
+		this.gone.set(session.id, { conversationId: session.conversationId, url: notLoaded(url) ? session.url : url, why, browser: why === undefined ? browserOf(session.page) : undefined });
+		for (const oldest of this.gone.keys()) {
+			if (this.gone.size <= REMEMBERED_GONE) break;
+			this.gone.delete(oldest);
+		}
 	}
 
 	private async perform(session: BrowserSession, action: BrowserAction): Promise<unknown> {
@@ -375,6 +499,27 @@ export class BrowserSessions {
 	}
 }
 
+function snapshotLimit(maxChars: number = MAX_SNAPSHOT_CHARS): number {
+	return Math.max(1, Math.min(maxChars, 100_000));
+}
+
+/** A page as a note or an error names it: its id and its host. A host carries no text of the page's choosing. */
+function nameOf(session: BrowserSession): BrowserPageName {
+	let host = "";
+	try {
+		host = new URL(addressOf(session.page) || session.url).host;
+	} catch {
+		// A blank page has no host.
+	}
+	return { sessionId: session.id, host: host === "" ? "a blank page" : host };
+}
+
+/** Why a page went: what this module did, or, for a page closed elsewhere, its browser gone or only its tab. */
+function whyGone(gone: GonePage): string {
+	if (gone.why !== undefined) return gone.why;
+	return gone.browser?.isConnected() === false ? BROWSER_GONE.browser : BROWSER_GONE.tab;
+}
+
 type BrowserAction =
 	| { action: "goto"; url: string }
 	| { action: "click"; selector: string; timeoutMs?: number }
@@ -402,6 +547,8 @@ const SnapshotSchema = object({
 	sessionId: str(),
 	url: str(),
 	title: str(),
+	status: opt(int()),
+	notes: arr(str()),
 	text: str(),
 	truncated: bool(),
 	console: arr(str()),
@@ -426,10 +573,13 @@ function evaluateResult(value: unknown): string {
 }
 
 function snapshotStructured(snapshot: BrowserSnapshot): JsonValue {
+	// The notes before the text: a script that prints the whole result shows them first.
 	return {
 		sessionId: snapshot.sessionId,
 		url: snapshot.url,
 		title: snapshot.title,
+		...(snapshot.status === undefined ? {} : { status: snapshot.status }),
+		notes: [...snapshot.notes],
 		text: snapshot.text,
 		truncated: snapshot.truncated,
 		console: [...snapshot.console],
@@ -514,8 +664,8 @@ export function browserTools(late: { readonly previewBrowser?: SharedBrowserProv
 			structuredOutputSchema: object({ closed: bool() }),
 			callers: ["tools"],
 			async execute(args, api) {
-				await sessions.close(api.conversationId, args.session_id);
-				return { output: [{ type: "text", text: BROWSER_CLOSED_NOTE }], structuredOutput: { closed: true } };
+				const already = await sessions.close(api.conversationId, args.session_id);
+				return { output: [{ type: "text", text: already === undefined ? BROWSER_CLOSED_NOTE : browserAlreadyClosedNote(already) }], structuredOutput: { closed: true } };
 			},
 		}),
 	];

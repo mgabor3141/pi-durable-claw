@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { Browser } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { BrowserBroker, browserEndpoint, domainOf, Semaphore, withSignal, type BrowserBrokerOptions } from "../src/browser-broker.ts";
+import { watchPage } from "../src/browser-page.ts";
 import { fetchWithFallback } from "../src/web.ts";
 import { CHROMIUM, launchChromium, type LaunchedChromium } from "./fixtures/chromium.ts";
 
@@ -243,6 +244,8 @@ describe.skipIf(CHROMIUM === undefined)("the broker on a real Chromium", () => {
 		const page = await profile.newPage();
 		await source.adoptPage!(page);
 		expect((await broker.health()).leases).toEqual({ preview: 1, fetch: 0 });
+		// Its requests are watched from before it loads anything, for the browser tools' reads.
+		expect(watchPage(page).sawLoad()).toBe(true);
 		await page.close();
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect((await broker.health()).leases).toEqual({ preview: 0, fetch: 0 });

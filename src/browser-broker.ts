@@ -3,6 +3,7 @@ import { chromium, type Browser, type BrowserContext, type BrowserContextOptions
 import type { PreviewBrowserSource } from "@mgabor3141/pi-durable-t3";
 import { getDomain } from "tldts";
 import { classifyChallenge, pageSignals, type Challenge } from "./browser-challenge.ts";
+import { watchPage } from "./browser-page.ts";
 import { DomainLedger, type LedgerOutcome } from "./browser-ledger.ts";
 import { assertFetchableUrl } from "./web.ts";
 
@@ -505,6 +506,9 @@ export class BrowserBroker {
 	async adoptPreviewPage(page: Page): Promise<void> {
 		if (this.#profile === undefined || page.context() !== this.#profile) throw new BrokerError("a preview page must be in the browser's profile context");
 		if (this.#leaseOf(page) === undefined) this.#register("preview", page, Number.POSITIVE_INFINITY);
+		// Before the page loads anything: the browser tools then know its requests from the first one, and a read can
+		// wait for exactly what the page asked for (`browser-page.ts`).
+		watchPage(page);
 		await this.#preparePage?.(page, "preview");
 	}
 
