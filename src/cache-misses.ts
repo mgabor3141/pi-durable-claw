@@ -34,9 +34,9 @@ export type CacheMiss = {
 	readonly cacheWrite: number;
 	readonly input: number;
 	readonly sinceLastRequestS: number;
-	/** The lifetime the cache was written with; null when the provider reports reads but no writes. */
+	/** The cache's lifetime; null for a provider that has none to count: it reports reads alone, and the catalog has none. */
 	readonly lifetimeS: number | null;
-	/** Whether that lifetime is the provider's own write tier or the fallback assumption. */
+	/** Whether the cache has a lifetime to count (`lifetimeS` is one). */
 	readonly lifetimeKnown: boolean;
 };
 
@@ -65,11 +65,11 @@ export function cacheMissOf(response: AssistantMessage, before: readonly EntryRe
 		// The response itself, should it be committed already.
 		answered.unshift(...answeredOf(entry.model ?? []).filter((answer) => answer.timestamp !== response.timestamp));
 	}
+	// A provider with no lifetime to count holds its cache as far as anyone knows (`cacheHolds`): a low read is a miss
+	// there however long ago the request before was (its cache is evicted by usage, not by the clock).
 	const cache = cacheHolds(answered, model, response.timestamp);
-	// A provider that reports reads but no writes has no lifetime to check against: a low read after the fallback
-	// lifetime is still a miss (its cache is evicted by usage, not by the clock).
-	const last = cache.holds ? cache.last : cache.expired && !cache.lifetimeKnown ? answered.at(-1) : undefined;
-	if (last === undefined) return undefined;
+	if (!cache.holds) return undefined;
+	const last = cache.last;
 	const expected = sentOf(last.usage);
 	if (response.usage.cacheRead >= expected * MISSED_BELOW) return undefined;
 	return {
@@ -80,8 +80,8 @@ export function cacheMissOf(response: AssistantMessage, before: readonly EntryRe
 		cacheWrite: response.usage.cacheWrite,
 		input: response.usage.input,
 		sinceLastRequestS: Math.round((response.timestamp - last.timestamp) / 1000),
-		lifetimeS: cache.holds ? Math.round(cache.lifetimeMs / 1000) : null,
-		lifetimeKnown: cache.holds ? cache.lifetimeKnown : false,
+		lifetimeS: cache.lifetimeMs === undefined ? null : Math.round(cache.lifetimeMs / 1000),
+		lifetimeKnown: cache.lifetimeMs !== undefined,
 	};
 }
 

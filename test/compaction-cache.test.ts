@@ -240,8 +240,16 @@ it("asks on the conversation only while its cache holds, and only when that is t
 	expect(cheaperFromTranscript(hour, summarized, model, T0 + 61 * min)).toBe("the prompt cache has expired: 61 min since the last request, kept for 60");
 	expect(cheaperFromTranscript(five, summarized, model, T0 + 3 * min)).toBeUndefined();
 	expect(cheaperFromTranscript(five, summarized, model, T0 + 6 * min)).toBe("the prompt cache has expired: 6 min since the last request, kept for 5");
-	// A model without lifetimes in its catalog entry: Anthropic's.
+	// A model without lifetimes in its catalog entry, whose provider reports its cache writes: Anthropic's.
 	expect(cheaperFromTranscript(five, summarized, { provider: "anthropic", id: "opus" }, T0 + 6 * min)).toMatch(/kept for 5$/);
+	// One whose provider reports reads alone (a local engine) has no lifetime to count: it keeps a conversation for
+	// hours, so the summary is asked for on the conversation however long the thread paused. A transcript would be a
+	// cold read of what the engine still holds. A lifetime in `models.json` counts for it as for any model.
+	const read = [user("a"), answer({ cacheRead: 150_000 })];
+	expect(cheaperFromTranscript(read, summarized, { provider: "anthropic", id: "opus" }, T0 + 6 * min)).toBeUndefined();
+	expect(cheaperFromTranscript(read, summarized, { provider: "anthropic", id: "opus" }, T0 + 600 * min)).toBeUndefined();
+	expect(cheaperFromTranscript(read, summarized, model, T0 + 4 * min)).toBeUndefined();
+	expect(cheaperFromTranscript(read, summarized, model, T0 + 6 * min)).toBe("the prompt cache has expired: 6 min since the last request, kept for 5");
 	// No cache to read: nothing answered, a request that failed, another model's cache, a provider without one.
 	expect(cheaperFromTranscript([user("a")], summarized, model, T0)).toMatch(/^no request of this context was answered yet/);
 	expect(cheaperFromTranscript([...hour, user("c"), answer({ input: 0, output: 0 }, { stopReason: "error" })], summarized, model, T0 + min), "a failed request is not the last request").toBeUndefined();

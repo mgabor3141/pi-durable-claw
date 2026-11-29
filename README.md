@@ -236,8 +236,8 @@ run's tool calls):
   `models.json`, set the flag only if the model follows such a message. Only those sections follow: the tool catalog
   and the rest change with a deploy, and wait for a `/reload` or a compaction.
 - Any other model's prompt is rendered again, whole, when its prompt cache has expired: the context is paid for again
-  anyway. While the cache holds, or where nothing says whether the provider caches, the prompt is kept and `/reload`
-  is the way.
+  anyway. While the cache holds, or where nothing says whether the provider caches or for how long (a local engine;
+  see "Prompt cache" below), the prompt is kept and `/reload` is the way.
 
 The thread says so where it happened, as a quiet row among the agent's work: "Agent instructions updated: ~/AGENTS.md
 changed", "… skill added (release-notes)", "… MCP server removed (github)". Opened, the row lists the lines that
@@ -312,6 +312,16 @@ tenth of the input price (Anthropic's numbers). How long is the client's choice 
 - A thread an agent started (`thread_prompt`) or a scheduled task's own thread keeps pi's default of 5 minutes: they
   rarely pause and resume, so the dearer write would buy nothing. Claude Code makes the same split.
 
+How long a cache lasts, as the harness counts it (`src/prompt-cache.ts`): the model's `promptCache` in pi's catalog,
+in seconds for the short and the long retention, else Anthropic's two lifetimes for a provider that reports its cache
+writes as Anthropic does. A provider that reports cache reads alone and has no lifetime in the catalog has none to
+count, and its cache is taken to hold however long the thread paused. That is a local engine (llama.cpp, vLLM): it
+keeps a conversation for hours, until it needs the room for another. So after a pause its prompt is not rendered again
+(`/reload` or a compaction does that), a compaction asks for its summary on the conversation, and the memory step runs
+however long the answer took. Each of these would otherwise read again, from the start, a context the engine still
+holds. If your engine does drop a conversation by the clock, give the model's entry in `models.json` a `promptCache`:
+`{ "short": 14400 }` is four hours.
+
 The harness logs `a prompt cache miss` (a warning) for a request that should have read the cache and did not: the
 request before it wrote the cache, to the same model, within its lifetime, and nothing rewrote the start of the
 request since (a compaction does, on purpose, and so does a prompt change for a model that cannot be sent one in
@@ -320,11 +330,10 @@ this one read (`cacheRead`) and wrote, and the seconds between them. A miss mean
 again: something changed the request's start (a tool's description, text inserted before the end, the thinking
 level), or the provider dropped the entry. `docker compose logs harness | grep "a prompt cache miss"`.
 
-A tool change a model cannot take in place rewrites the start too, and a provider that reports reads but no writes
-has no lifetime to expire against (its cache is evicted by usage): both cases are logged. The former says
-`a prompt start was rewritten, invalidating the prompt cache` with the entry and how many tools were added or removed;
-the latter is still a cache miss, with `lifetimeS: null` and `lifetimeKnown: false`. The local models report cache
-reads but no writes, so their misses are not hidden by a guessed lifetime.
+A tool change a model cannot take in place rewrites the start too, and is logged: `a prompt start was rewritten,
+invalidating the prompt cache`, with the entry and how many tools were added or removed. A miss on a provider with no
+lifetime to count is logged however long ago the request before it was, with `lifetimeS: null` and `lifetimeKnown:
+false`: its cache is evicted by usage, not by the clock, so no pause explains a low read.
 
 pi-durable has one retention setting for the whole Harness, so `src/cache-retention.ts` chooses per conversation: a
 request hook remembers each conversation's provider session with the retention its thread gets (the bridge's
@@ -472,8 +481,8 @@ How it works (`src/hindsight.ts`):
   cache (Anthropic's, llama.cpp's, vLLM's) answers all of it but the ask; no history is cut or rewritten. A step still
   running when the thread sends its next request is stopped, and one that fails is logged: either way its turns are
   asked about by the next answer's step, stored as one document. A step is sent only right after an answer, and not
-  when the provider's cache is known not to hold the thread (`promptCache` in `models.json`; Anthropic's lifetimes
-  otherwise), so memory never reads a whole thread again. Turns not yet written when the harness stops are lost. The
+  when the provider's cache is known not to hold the thread (the answer took longer than the cache lasts; see "Prompt
+  cache" above), so memory never reads a whole thread again. Turns not yet written when the harness stops are lost. The
   harness logs what each step cost (`memory: notes stored for a turn`, `memory: nothing to remember from a turn`: its
   time and its tokens, nearly all of which should be `cacheRead`).
 - **Undo** does not reach memory: the notes of turns that were taken back stay ("Undo and redo" below).

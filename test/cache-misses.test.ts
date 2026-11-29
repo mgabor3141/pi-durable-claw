@@ -66,10 +66,16 @@ it("a miss is a request that read little of what the one before it sent, while t
 	const tools = entry("pi.system", { role: "system", content: "", toolsAdded: [{ name: "t" }], timestamp: T0 + 2 } as unknown as Message);
 	expect(of(answer(T0 + min, { cacheWrite: 100_000 }), before(first, tools), takes), "the tools the request starts with changed").toBeUndefined();
 	expect(of(answer(T0 + min, { cacheWrite: 100_000 }), before(first, tools), { ...model, compat: { supportsMidConvoSystemMessages: true, supportsMidConvoToolChanges: true } })?.expected).toBe(100_010);
-	// A provider that reports reads but no writes has no lifetime to expire against: a low read ten minutes later is
-	// still a miss (evicted by usage), and says the lifetime was not known.
+	// A provider that reports reads but no writes, with no lifetime in the catalog, has none to expire against: a low
+	// read is a miss (evicted by usage) ten minutes or ten hours later, and says that no lifetime was known.
 	const noWrites = entry("pi.assistant", answer(T0, { cacheRead: 100_000, cacheWrite: 0 }));
-	expect(of(answer(T0 + 10 * min, { cacheRead: 0, cacheWrite: 100_000 }), before(noWrites))).toMatchObject({ expected: 100_010, lifetimeS: null, lifetimeKnown: false });
+	const noLifetime = { provider: model.provider, id: model.id };
+	expect(of(answer(T0 + 10 * min, { cacheRead: 0, cacheWrite: 100_000 }), before(noWrites), noLifetime)).toMatchObject({ expected: 100_010, lifetimeS: null, lifetimeKnown: false });
+	expect(of(answer(T0 + 600 * min, { cacheRead: 0 }), before(noWrites), noLifetime)).toMatchObject({ expected: 100_010, sinceLastRequestS: 36_000, lifetimeS: null, lifetimeKnown: false });
+	expect(of(answer(T0 + min, { cacheRead: 0 }), before(noWrites), noLifetime)).toMatchObject({ lifetimeS: null, lifetimeKnown: false });
+	// With a lifetime in the catalog (`promptCache` in `models.json`), the clock counts for it as for any provider.
+	expect(of(answer(T0 + 4 * min, { cacheRead: 0 }), before(noWrites))).toMatchObject({ expected: 100_010, lifetimeS: 300, lifetimeKnown: true });
+	expect(of(answer(T0 + 10 * min, { cacheRead: 0 }), before(noWrites))).toBeUndefined();
 	// Not a miss: the first request of a conversation, and a request that failed (nothing was counted).
 	expect(of(answer(T0, { cacheWrite: 100_000 }), [])).toBeUndefined();
 	expect(of(answer(T0 + min, { input: 0, output: 0 }, { stopReason: "error" }), before(first))).toBeUndefined();

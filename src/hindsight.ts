@@ -373,13 +373,11 @@ export class Hindsight {
 		const model = api.models.getModel(answer.provider, answer.model) as Model<never> | undefined;
 		if (model === undefined) throw new Error(`cannot resolve ${answer.provider}/${answer.model}`);
 		const view = await api.context(conversationId, context, { at: run.last });
-		// Right after an answer the provider's cache holds the thread, unless it keeps none; a request that would read the
-		// whole thread again is not sent, and its turns wait for an answer that writes the cache. An expiry counts only
-		// when the lifetime is the provider's (its cache writes, `promptCache`): an engine that reports reads alone keeps
-		// a conversation until it needs the room, and a long answer would pass Anthropic's five minutes it is guessed by.
+		// Right after an answer the provider's cache holds the thread, unless it keeps none or the answer took longer than
+		// the cache lasts (`cacheHolds`); a request that would read the whole thread again is not sent, and its turns wait
+		// for an answer that writes the cache.
 		const cache = cacheHolds(answeredOf(view.messages), model, api.now());
-		const guessedExpiry = !cache.holds && cache.expired && !cache.lifetimeKnown && (model as { promptCache?: unknown }).promptCache === undefined;
-		if (!cache.holds && cache.known && !guessedExpiry) {
+		if (!cache.holds && cache.known) {
 			this.#log.info("memory: the prompt cache does not hold the thread, so its turns wait for the next answer", { conversationId, first: pending.first, why: cache.why });
 			return undefined;
 		}

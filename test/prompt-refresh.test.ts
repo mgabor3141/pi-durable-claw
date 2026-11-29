@@ -46,6 +46,17 @@ it("decides by what the model takes and whether its cache holds, and only at a u
 	expect(promptRefresh(cached, plain, T0 + 6 * min)).toBe("reload");
 	expect(promptRefresh(cached, { ...plain, id: "another" }, T0 + min), "another model's cache is none of this one's").toBe("reload");
 	expect(promptRefresh([...cached, answer({ cacheRead: 5_000 }), result], plain, T0 + 6 * min), "not in a run").toBe("keep");
+	// An engine that reports cache reads and no writes, and has no lifetime in the catalog: it keeps a conversation for
+	// hours, until it needs the room, so no pause says its cache is gone, and a prompt rendered again would be a cold
+	// read of a context it still holds. With a lifetime in `models.json`, the clock counts for it too.
+	const read = [user("one"), answer({ cacheRead: 5_000 }), user("two")];
+	expect(promptRefresh(read, { provider: "local", id: "m" }, T0 + 6 * min)).toBe("keep");
+	expect(promptRefresh(read, { provider: "local", id: "m" }, T0 + 600 * min)).toBe("keep");
+	expect(promptRefresh(read, plain, T0 + 4 * min)).toBe("keep");
+	expect(promptRefresh(read, plain, T0 + 6 * min)).toBe("reload");
+	// Such a provider has one lifetime, whichever of the two its entry names: nothing it reports says which was asked for.
+	expect(promptRefresh(read, { provider: "local", id: "m", promptCache: { long: 7_200 } }, T0 + 119 * min)).toBe("keep");
+	expect(promptRefresh(read, { provider: "local", id: "m", promptCache: { long: 7_200 } }, T0 + 121 * min)).toBe("reload");
 	// Nothing says whether the provider caches: kept, and `/reload` is the way.
 	expect(promptRefresh([user("one"), answer({ input: 5_000 }), user("two")], plain, T0 + 60 * min)).toBe("keep");
 	expect(promptRefresh([user("one")], plain, T0 + 60 * min)).toBe("keep");

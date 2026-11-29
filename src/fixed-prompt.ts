@@ -41,8 +41,8 @@ const FOLLOWED_SECTIONS: ReadonlySet<string> = new Set(["global-agents", "local-
  *
  * Only where a user's message is the last thing in the context: a run's start, or a steer. Not after a tool result,
  * so a run's later requests never wait on the workspace's files, and an update never stands where a model could take
- * it for a tool's output. Where nothing says whether the provider's cache holds, the prompt is kept: `/reload` is
- * the way then.
+ * it for a tool's output. Where nothing says whether the provider's cache holds, or how long it lasts (`cacheHolds`:
+ * a local engine keeps a conversation for hours), the prompt is kept: `/reload` is the way then.
  */
 export function promptRefresh(messages: readonly Message[], model: CachedModel | undefined, now: number): "keep" | "update" | "reload" {
 	if (model === undefined || messages.findLast((message) => message.role !== "system")?.role !== "user") return "keep";
