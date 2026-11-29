@@ -271,7 +271,7 @@ it("after each turn, the thread is asked what to remember, nothing written to it
 	expect(prompt.role).toBe("user");
 	expect(prompt.content[0]!.text).toContain('from the message that begins "Look around."');
 	// What is saved already is left out: recalled memories, and what the agent stored itself.
-	expect(prompt.content[0]!.text).toContain("- what is in a <memories> block: it is already saved;\n- what you stored yourself with memory_retain: it is already saved;");
+	expect(prompt.content[0]!.text).toContain("- what is in a <memories> block: it is already saved;\n- what you stored yourself with memory_retain: it is already saved. Write it again only where it was not put as a statement that makes sense on its own;");
 	expect(JSON.stringify(asked[0])).toContain("a tool output");
 	expect(asked[1]!.slice(-2)).toMatchObject([{ role: "assistant", content: [{ type: "toolCall", id: "c2" }] }, { role: "toolResult", toolCallId: "c2", isError: true, content: [{ text: MEMORY_NOTES_NO_TOOLS }] }]);
 	expect((await conversation.context(ctx)).messages.at(-1)).toMatchObject({ role: "assistant", content: [{ type: "text", text: "I looked." }] });
@@ -320,12 +320,13 @@ it("after each turn, the thread is asked what to remember, nothing written to it
 	expect(warnings).toEqual(["memory: a turn was not stored; the next answer's memory step asks about it"]);
 });
 
-it("the page tools list, search, read and create pages", async () => {
+it("the page tools list, search, read, create and change pages: a name, a question and a place, no tags and no budget", async () => {
 	const server = await fakeHindsight({
 		"/knowledge-base/tree": () => ({ json: { nodes: [{ id: "p", name: "Profile" }] } }),
 		"/knowledge-base/search": () => ({ json: { results: [{ id: "p", name: "Profile", score: 1 }], total: 1 } }),
 		"/knowledge-base/pages/p": () => ({ json: { id: "p", name: "Profile", markdown: "# Profile\n\nGábor." } }),
 		"/knowledge-base/pages": () => ({ json: { page_id: "p2", mental_model_id: "m2" } }),
+		"/knowledge-base/nodes/p2": () => ({ json: { id: "p2", name: "Gábor" } }),
 	});
 	const memory = new Hindsight({ url: server.url, bank: "b" }, log().log);
 	const tool = (name: string) => memory.tools().find((candidate) => candidate.name === name)!;
@@ -333,13 +334,41 @@ it("the page tools list, search, read and create pages", async () => {
 	expect(await run("memory_pages_list", {})).toContain("Profile");
 	expect(await run("memory_pages_search", { query: "profile" })).toContain("Profile");
 	expect(await run("memory_pages_read", { pageId: "p" })).toBe("# Profile\n\nGábor.");
-	expect(await run("memory_pages_create", { name: "Profile", sourceQuery: "Who is Gábor?" })).toContain("p2");
-	expect(server.seen.map((request) => request.path.split("?")[0])).toEqual([
-		"/v1/default/banks/b/knowledge-base/tree",
-		"/v1/default/banks/b/knowledge-base/search",
-		"/v1/default/banks/b/knowledge-base/pages/p",
-		"/v1/default/banks/b/knowledge-base/pages",
+	// A page with tags is written only from memories carrying all of them, and nothing stored here carries any: the
+	// tools offer none, and none reach Hindsight even from a script that passes them. The same for a page's budget.
+	expect(await run("memory_pages_create", { name: "Profile", sourceQuery: "Who is Gábor?", tags: ["people"], maxTokens: 4_096 })).toContain("p2");
+	expect(await run("memory_pages_update", { nodeId: "p2", name: "Gábor", sourceQuery: "Who is Gábor, and what does he work on?", tags: ["people"], maxTokens: 4_096 })).toContain("p2");
+	expect(server.seen.map((request) => [request.method, request.path.split("?")[0]])).toEqual([
+		["GET", "/v1/default/banks/b/knowledge-base/tree"],
+		["GET", "/v1/default/banks/b/knowledge-base/search"],
+		["GET", "/v1/default/banks/b/knowledge-base/pages/p"],
+		["POST", "/v1/default/banks/b/knowledge-base/pages"],
+		["PATCH", "/v1/default/banks/b/knowledge-base/nodes/p2"],
 	]);
+	expect(server.seen[3]!.body).toEqual({ name: "Profile", source_query: "Who is Gábor?" });
+	expect(server.seen[4]!.body).toEqual({ name: "Gábor", source_query: "Who is Gábor, and what does he work on?" });
+	const offered = (name: string) => Object.keys((tool(name).parameters as { properties: object }).properties).sort();
+	expect(offered("memory_pages_create")).toEqual(["name", "parentId", "sourceQuery"]);
+	expect(offered("memory_pages_update")).toEqual(["name", "nodeId", "parentId", "sourceQuery"]);
+});
+
+it("the page tools' lines in the system prompt, and that the wiki is the agent's to keep without being asked", () => {
+	const memory = new Hindsight({ url: "http://unused", bank: "b" }, log().log);
+	const pages = memory.tools().filter((candidate) => candidate.name.startsWith("memory_pages_"));
+	// What the catalog shows of each: its first sentence. One that changes is a changed system prompt.
+	expect(pages.map((candidate) => `${candidate.name}: ${summaryOf(candidate.description)}`)).toEqual([
+		"memory_pages_list: List the memory wiki: its folders and pages, with ids and names.",
+		"memory_pages_search: Search the memory wiki by meaning and keywords.",
+		"memory_pages_read: Read one memory page as Markdown with frontmatter.",
+		"memory_pages_create: Create a memory page that answers one question.",
+		"memory_pages_create_folder: Create a folder in the memory wiki, optionally under another folder.",
+		"memory_pages_update: Rename or move a page or folder, or change a page's question.",
+		"memory_pages_delete: Delete a page or folder and its whole subtree.",
+	]);
+	const described = (name: string) => pages.find((candidate) => candidate.name === name)!.description;
+	expect(described("memory_pages_create")).toContain("Create one on your own, without being asked, when a topic will come up again");
+	expect(described("memory_pages_list")).toContain("The wiki is yours to keep");
+	expect(described("memory_pages_delete")).toContain("the memories it was written from stay");
 });
 
 it("the tools recall and reflect in the configured bank", async () => {

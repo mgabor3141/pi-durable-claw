@@ -387,7 +387,7 @@ export function memoryNotesPrompt(turnStart: string, turns = 1): string {
 		"",
 		"Leave out:",
 		"- what is in a <memories> block: it is already saved;",
-		"- what you stored yourself with memory_retain: it is already saved;",
+		"- what you stored yourself with memory_retain: it is already saved. Write it again only where it was not put as a statement that makes sense on its own;",
 		`- what earlier turns already said: use them only to understand ${turns === 1 ? "the latest one" : "the latest ones"};`,
 		"- progress, status and results that only mattered while the work went on (test runs, commit ids, step-by-step reports);",
 		"- questions, requests, permission asks or decisions still waiting for an answer;",
@@ -413,19 +413,19 @@ export const MEMORY_NOTES_CONTEXT =
 	'Notes a personal agent wrote after one turn of its conversation with the user: one statement per line, each something worth remembering. "The user" is the person the agent works for; "the agent" is the assistant itself, and what it says it did is its own account.';
 
 export const MEMORY_PAGES_LIST_DESCRIPTION =
-	"List the memory wiki: its folders and pages, with ids and names. Pages are curated knowledge documents the agent can read and maintain.";
+	"List the memory wiki: its folders and pages, with ids and names. The wiki is yours to keep: each page answers one question, and memory writes it and keeps it current. Look here when a topic comes up, and put it in order when you see a page that doubles another or no longer fits.";
 export const MEMORY_PAGES_SEARCH_DESCRIPTION =
 	"Search the memory wiki by meaning and keywords. Returns whole pages ranked, with snippets; use it before reading a page.";
 export const MEMORY_PAGES_READ_DESCRIPTION =
 	"Read one memory page as Markdown with frontmatter.";
 export const MEMORY_PAGES_CREATE_DESCRIPTION =
-	"Create a memory page that answers one question. Content is generated from memory and refreshed as memory changes. Give a name and the question it should answer.";
+	"Create a memory page that answers one question. Its content is written from memory and rewritten as memory changes, so a page is never edited by hand: you give it a name and the question. Create one on your own, without being asked, when a topic will come up again and deserves more than a recalled line: a project, a person, a standing arrangement, how something is done. One question a page; a wide topic is several pages in a folder.";
 export const MEMORY_PAGES_CREATE_FOLDER_DESCRIPTION =
 	"Create a folder in the memory wiki, optionally under another folder.";
 export const MEMORY_PAGES_UPDATE_DESCRIPTION =
-	"Rename or move a page or folder, or change a page's question, tags or token budget. Changing the question rebuilds the page from memory.";
+	"Rename or move a page or folder, or change a page's question. Changing the question rebuilds the page from memory: sharpen one that turned out too wide, or that drifted from what the page is for. Move pages that belong together under one folder.";
 export const MEMORY_PAGES_DELETE_DESCRIPTION =
-	"Delete a page or folder and its whole subtree. This is irreversible; use it only for a page that is wrong or no longer wanted.";
+	"Delete a page or folder and its whole subtree. Only the page goes: the memories it was written from stay, and the same question makes it again. Delete a page that doubles another, or that nobody will need again.";
 
 export const MEMORY_RECALL_DESCRIPTION =
 	"Search long-term memory for what is known from earlier conversations: facts about the user, their preferences, decisions and past work. Memories arrive automatically with a thread's first message and with the first message after a compaction (<memories>), except in a child thread (one another agent started for a task); other messages do not get them, so search when you need something from earlier. Returns the memories, newest knowledge first, each with the date it was learned.";

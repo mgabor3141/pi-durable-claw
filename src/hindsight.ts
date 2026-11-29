@@ -38,7 +38,7 @@ import type { AssistantMessage, Message, Model, SimpleStreamOptions, ToolResultM
 import { defineExtension, defineTool, GenerationTask, hook, ProviderDoc, type ContextView, type ConversationId, type EntryId, type EntryRecord, type Extension, type HookApi, type RunSummary, type ToolRegistration } from "@earendil-works/pi-durable";
 import { HindsightClient } from "@vectorize-io/hindsight-client";
 import { scheduledTaskOf, type MessageContextAnswer, type MessageContextRequest, type ThreadOrigin } from "@mgabor3141/pi-durable-t3";
-import { arr, int, opt, str } from "@earendil-works/pi-schema";
+import { int, opt, str } from "@earendil-works/pi-schema";
 import { MEMORY_NOTES_CONTEXT, MEMORY_NOTES_NO_TOOLS, MEMORY_RETAIN_CONTEXT, MEMORY_RETAIN_DESCRIPTION, MEMORY_PAGES_CREATE_DESCRIPTION, MEMORY_PAGES_CREATE_FOLDER_DESCRIPTION, MEMORY_PAGES_DELETE_DESCRIPTION, MEMORY_PAGES_LIST_DESCRIPTION, MEMORY_PAGES_READ_DESCRIPTION, MEMORY_PAGES_SEARCH_DESCRIPTION, MEMORY_PAGES_UPDATE_DESCRIPTION, MEMORY_RECALL_DESCRIPTION, MEMORY_REFLECT_DESCRIPTION, memoriesBlock, memoriesUnavailable, memoryNotesPrompt } from "./prompts.ts";
 import { askMessage, requestMessages, requestPayload } from "./on-conversation.ts";
 import { answeredOf, cacheHolds } from "./prompt-cache.ts";
@@ -505,6 +505,9 @@ export class Hindsight {
 					return { output: [{ type: "text" as const, text: page.markdown }] };
 				},
 			}),
+			// The page tools give a page a name, a question and a place. Not Hindsight's tags: a page with tags is written
+			// only from memories that carry every one of them, and nothing stored here carries any, so it would come out
+			// empty. Not its token budget either: nothing tells the agent what to choose, and the default is a page's size.
 			defineTool({
 				name: "memory_pages_create",
 				description: MEMORY_PAGES_CREATE_DESCRIPTION,
@@ -512,15 +515,11 @@ export class Hindsight {
 					name: str({ minLength: 1, maxLength: 200, description: "The page name." }),
 					sourceQuery: str({ minLength: 1, maxLength: 2_000, description: "The one question the page answers, in words." }),
 					parentId: opt(str({ minLength: 1, description: "Folder id to put the page under. Omit for the root." })),
-					tags: opt(arr(str({ minLength: 1 }), { maxItems: 32, description: "Optional tags that scope the memories the page is built from." })),
-					maxTokens: opt(int({ minimum: 512, maximum: 8_192, description: "Page budget in tokens." })),
 				}),
 				callers: ["tools"],
 				async execute(args, _api, context) {
 					const created = await client.createKnowledgePage(bank, args.name, args.sourceQuery, {
 						...(args.parentId === undefined ? {} : { parentId: args.parentId }),
-						...(args.tags === undefined ? {} : { tags: args.tags }),
-						...(args.maxTokens === undefined ? {} : { maxTokens: args.maxTokens }),
 						...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
 					});
 					return { output: [{ type: "text" as const, text: JSON.stringify(created, null, 2) }] };
@@ -550,8 +549,6 @@ export class Hindsight {
 					name: opt(str({ minLength: 1, maxLength: 200, description: "New name." })),
 					parentId: opt(str({ minLength: 1, description: "Folder id to move it under." })),
 					sourceQuery: opt(str({ minLength: 1, maxLength: 2_000, description: "New question for a page; rebuilds it." })),
-					tags: opt(arr(str({ minLength: 1 }), { maxItems: 32, description: "Replacement page tags ([] clears them)." })),
-					maxTokens: opt(int({ minimum: 512, maximum: 8_192, description: "New page budget in tokens." })),
 				}),
 				callers: ["tools"],
 				async execute(args, _api, context) {
@@ -559,8 +556,6 @@ export class Hindsight {
 						...(args.name === undefined ? {} : { name: args.name }),
 						...(args.parentId === undefined ? {} : { parentId: args.parentId }),
 						...(args.sourceQuery === undefined ? {} : { sourceQuery: args.sourceQuery }),
-						...(args.tags === undefined ? {} : { tags: args.tags }),
-						...(args.maxTokens === undefined ? {} : { maxTokens: args.maxTokens }),
 						...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
 					});
 					return { output: [{ type: "text" as const, text: JSON.stringify(updated, null, 2) }] };

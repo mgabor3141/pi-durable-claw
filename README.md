@@ -475,11 +475,20 @@ How it works (`src/hindsight.ts`):
   time and its tokens, nearly all of which should be `cacheRead`).
 - **Undo** does not reach memory: the notes of turns that were taken back stay ("Undo and redo" below).
 - **Tools** for scripts, listed in the codemode catalog: `memory_recall` (observations, pruned, as the recall that
-  opens a context), `memory_reflect`, the `memory_pages_*` page tools, and `memory_retain`, with which the agent
-  stores something itself. Its line in the catalog says when: to correct a memory that proved wrong or out of date
-  (the `<memories>` block says so too), and for what is worth keeping from a turn that writes no notes, a scheduled
-  task's or a child thread's. Anything else is in the notes already, and storing it by hand would store it twice; the
-  memory step in turn leaves out what the agent stored itself.
+  opens a context), `memory_reflect`, `memory_retain` and the `memory_pages_*` page tools.
+
+  With `memory_retain` the agent stores something itself. Its line in the catalog says when: to correct a memory that
+  proved wrong or out of date (the `<memories>` block says so too), and for what is worth keeping from a turn that
+  writes no notes, a scheduled task's or a child thread's. Anything else is in the notes already, and storing it by
+  hand would store it twice; the memory step in turn leaves out what the agent stored itself, unless it can put it as
+  a statement that stands on its own where the agent did not.
+
+  The page tools keep a wiki: pages Hindsight writes from what memory holds and rewrites as it changes, each answering
+  one question, in folders. The wiki is the agent's to keep, and the tools tell it so: it creates a page on its own
+  when a topic will come up again (a project, a person, a standing arrangement), sharpens a question that drifted, and
+  deletes a page that doubles another, which loses nothing, since the memories stay. A page gets a name, a question
+  and a folder. Not Hindsight's tags, which would leave it empty (a tagged page is written only from memories carrying
+  those tags, and nothing stored here carries any), and not a size.
 
 What Hindsight does with it (the model it calls to extract facts, the embedding model, its database) is your
 deployment's configuration. Choose the embedding model before storing anything: changing it later re-embeds every
