@@ -31,6 +31,7 @@ import { SecretStore, withSecrets, withSigningSecret } from "./secrets.ts";
 import { connectWorkspace, ensureKeypair, WORKSPACE_HOME, workspaceEnv, workspaceTarget } from "./workspace.ts";
 import { setting, settingList } from "./env.ts";
 import { webConfig } from "./web.ts";
+import { BrowserBroker, browserEndpoint } from "./browser-broker.ts";
 import { deviceName, readRemoteEnabled, readStatusFile, statusFile, Tailnet, tailnetUrl, writeRemoteEnabled, type TailnetStatus } from "./tailnet.ts";
 import { attachT3, mintPairingCode } from "@mgabor3141/pi-durable-t3";
 import { installShutdown } from "./shutdown.ts";
@@ -181,10 +182,25 @@ async function main(): Promise<void> {
 	const browserlessUrl = setting(process.env, "BROWSERLESS_URL");
 	const browserlessToken = setting(process.env, "BROWSERLESS_TOKEN");
 	if (browserlessUrl === undefined) log.info("browser tools off: BROWSERLESS_URL is not set");
+	// The one connection to it (`browser-broker.ts`): T3's preview borrows it, and web_fetch's browser fallback opens its
+	// tabs in it. Nothing connects until something needs the browser.
+	const broker = browserlessUrl === undefined
+		? undefined
+		: new BrowserBroker({
+				endpoint: browserEndpoint(browserlessUrl, browserlessToken),
+				ledgerPath: join(stateDir, "browser-ledger.json"),
+				eventsPath: join(stateDir, "browser-fetch.jsonl"),
+				...(setting(process.env, "BROWSER_CONFIG_TAG") === undefined ? {} : { configTag: setting(process.env, "BROWSER_CONFIG_TAG") }),
+				log,
+			});
+	await broker?.start();
 	// Web search and page fetch are services you run, as with Browserless: each tool only with its URL.
 	const web = webConfig(process.env);
 	if (web.searxngUrl === undefined) log.info("web_search off: SEARXNG_URL is not set");
 	if (web.readerUrl === undefined) log.info("web_fetch off: READER_URL is not set");
+	// web_fetch's browser fallback: a fresh-context tab when the reader fails. Off unless asked for.
+	const browserFallback = broker !== undefined && setting(process.env, "WEB_FETCH_BROWSER_FALLBACK") === "1" ? broker : undefined;
+	if (web.readerUrl !== undefined && browserFallback === undefined) log.info("web_fetch has no browser fallback: it needs BROWSERLESS_URL and WEB_FETCH_BROWSER_FALLBACK=1");
 	// Long-term memory is Hindsight, which you deploy yourself, as with Browserless (`hindsight.ts`). Without
 	// HINDSIGHT_URL there is no memory: no recall, nothing stored, no memory tools.
 	const memoryConfig = hindsightConfig(process.env);
@@ -211,7 +227,7 @@ async function main(): Promise<void> {
 		storagePath: join(root, "durable.db"),
 		images: await imageProcessor(),
 		browser: browserlessUrl !== undefined,
-		web,
+		web: { ...web, ...(browserFallback === undefined ? {} : { browserFallback }) },
 		workspace,
 		// A script's `models.*` lists what T3's model picker lists; the bridge below keeps the whole catalog.
 		models: cacheRetention.models(listedModels(models, () => late.bridge?.hiddenModels() ?? NONE_HIDDEN)),
@@ -290,9 +306,8 @@ async function main(): Promise<void> {
 				onSuccess: (call) => void (call.kind === "request" && call.durationMs >= SLOW_CALL_MS && log.warn("a slow call", { method: call.method, ms: Math.round(call.durationMs) })),
 				onFailure: (call) => void (call.kind === "request" && call.durationMs >= SLOW_CALL_MS && log.warn("a slow call", { method: call.method, ms: Math.round(call.durationMs), error: call.error })),
 			},
-			...(browserlessUrl === undefined
-				? {}
-				: { preview: { cdpUrl: browserlessUrl, ...(browserlessToken === undefined ? {} : { token: browserlessToken }) } }),
+			// The preview runs on the broker's connection, in the browser's profile context.
+			...(broker === undefined ? {} : { preview: { source: broker.previewSource() } }),
 			...(ntfy === undefined ? {} : { notifyUser: ntfySender(ntfy) }),
 			log,
 		});
@@ -356,6 +371,8 @@ async function main(): Promise<void> {
 		await tailnet.close();
 		await mcp.close();
 		await t3.close();
+		// After the preview has let go of its tabs: Chromium closes as a user's would, and writes its profile.
+		await broker?.close();
 		await harness.close(BACKGROUND_CONTEXT);
 	};
 

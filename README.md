@@ -410,6 +410,12 @@ services, not cloud APIs, that you run; like every outside service, each tool is
   the tools are not offered, and the harness logs that at start. `BROWSER_LOCAL_HOSTS` is an optional comma-separated
   allowlist for the browser only; a deployment can set `workspace` so the agent can open its own local dev server.
   `web_fetch` never uses that allowlist.
+- With `WEB_FETCH_BROWSER_FALLBACK=1` (and `BROWSERLESS_URL`), a `web_fetch` the reader cannot answer is read once more
+  in a temporary tab of that browser: a fresh context, never the profile, closed when the read ends, two at a time and
+  one per site, 30 seconds each. Every request the tab makes passes the same URL check as `web_fetch`, and so does the
+  page it ends on. The answer is the page's visible text. A site that blocks it (403/429, or a Cloudflare, DataDome,
+  PerimeterX, Akamai or Imperva page) is left alone for a day, then two, four, up to fourteen; timeouts and 5xx for
+  ten minutes and up. The state is `t3/browser-ledger.json`, and every attempt is a line of `t3/browser-fetch.jsonl`.
 
 Point them at services the harness can reach; this repo does not run them. The
 reader accepts `POST /read` with `{"url":"..."}` and returns `markdown` and the final `url`.
@@ -421,14 +427,23 @@ the request fails, the tool returns the backend error instead of inventing a res
 The browser is for interaction, not reading. `web_fetch` is the cheap, stateless path and should be the default;
 use the browser when a page needs clicks, typing, JavaScript, a screenshot, or a short interactive test. A
 screenshot result is an image block; call `image(shot)` in the same codemode script to attach it. One page
-is kept per conversation, a T3 preview tab that stays while viewed. The bridge sweeps tabs with no viewer after thirty minutes when an agent opened them, or twenty-four hours when the user did; a viewed tab is kept. Browserless's session timer is effectively off, and the shared preview browser closes after three days with no tabs. Local HTML is served from the workspace (for example `python3 -m http.server`) and opened by URL like any other page.
+is kept per conversation, a T3 preview tab that stays while viewed. The bridge sweeps tabs with no viewer after thirty minutes when an agent opened them, or twenty-four hours when the user did; a viewed tab is kept. Browserless's session timer is effectively off, and the browser closes after three days with no tabs and no fetch. Local HTML is served from the workspace (for example `python3 -m http.server`) and opened by URL like any other page.
 
 When `BROWSERLESS_URL` is set, the bridge also offers T3's in-app Browser panel: it advertises
 `serverBrowser`, implements `preview.*` and `subscribePreviewEvents`, and serves `/api/preview-stream/ws`
 from the same Browserless Chromium. T3's panel opens a tab, receives JPEG frames and forwards pointer and
 keyboard input, so the same browser is visible and controllable from the web or mobile client. A URL passed to
 `browser_open` is opened in that same T3 preview tab; the tab is visible in the Browser panel. The agent and the user operate one page. If the preview browser does not answer, `browser_open` fails with its
-error; there is no other browser to fall back to. This is a live view, not a page reader. Preview tabs share the browser's own context, so their cookies, localStorage and cache are Browserless's profile: mount a profile directory in the Browserless container to keep them across its restarts. A preview tab has no
+error; there is no other browser to fall back to. This is a live view, not a page reader.
+
+The harness holds the only connection to Browserless (`src/browser-broker.ts`); the preview and the fetch fallback
+share it, so Browserless can run with `CONCURRENT=1` and `QUEUED=0`: a second client is refused at once instead of
+queueing. Preview tabs share the browser's own context, so their cookies, localStorage and cache are Browserless's
+profile: mount a profile directory in the Browserless container (a `userDataDir` in the launch parameters of
+`BROWSERLESS_URL`) to keep them across its restarts. The connection is made at the first use; after a failure,
+callers are answered at once until its backoff is over. A crashed preview tab, or an agent page that would not open,
+restarts the browser only if it then fails a quick check, so one slow site does not close every tab. A sweep closes
+pages and contexts nobody registered (popups, a crashed caller's) after five minutes. A preview tab has no
 upload/download or file chooser; closing the panel closes its tab. The URL is reached from Browserless, not from
 the device, so no host forwarder or proxy is needed.
 

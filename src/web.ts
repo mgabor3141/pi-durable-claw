@@ -5,6 +5,7 @@ import { WEB_FETCH_TOOL_DESCRIPTION, WEB_SEARCH_TOOL_DESCRIPTION, untrusted } fr
 import { arr, int, opt, str, union } from "@earendil-works/pi-schema";
 import { literal, object } from "./schema.ts";
 import { setting, type Env } from "./env.ts";
+import type { BrowserFetchResult } from "./browser-broker.ts";
 
 /**
  * Web tools for the workspace agent: search through a private SearXNG and view
@@ -20,6 +21,16 @@ export interface WebConfig {
 	readonly searxngUrl?: string;
 	/** A page reader answering `POST /read`: `web_fetch`. */
 	readonly readerUrl?: string;
+	/**
+	 * Where `web_fetch` turns when the reader fails (a block, no readable content, the reader down): a temporary tab of
+	 * the harness's browser, in a fresh context (`browser-broker.ts`). Absent: the reader's error is the answer.
+	 */
+	readonly browserFallback?: BrowserPageReader;
+}
+
+/** A page read in a browser tab: the broker's `fetchPage`. */
+export interface BrowserPageReader {
+	fetchPage(url: string, options?: { readonly signal?: AbortSignal }): Promise<BrowserFetchResult>;
 }
 
 /** The configuration from the environment; a malformed URL fails loudly. */
@@ -249,10 +260,10 @@ export async function fetchWeb(readerUrl: string, value: string, options: WebReq
 
 /** `web_search` and `web_fetch`, each only when its service is configured. */
 export function webTools(config: WebConfig): ToolRegistration[] {
-	const { searxngUrl, readerUrl } = config;
+	const { searxngUrl, readerUrl, browserFallback } = config;
 	return [
 		...(searxngUrl === undefined ? [] : [searchTool(searxngUrl)]),
-		...(readerUrl === undefined ? [] : [fetchTool(readerUrl)]),
+		...(readerUrl === undefined ? [] : [fetchTool(readerUrl, browserFallback)]),
 	];
 }
 
@@ -286,7 +297,48 @@ function searchTool(searxngUrl: string): ToolRegistration {
 		});
 }
 
-function fetchTool(readerUrl: string): ToolRegistration {
+/** Why the browser could not read the page either, in a few words. */
+function fallbackFailure(result: Extract<BrowserFetchResult, { ok: false }>): string {
+	switch (result.outcome) {
+		case "cooldown":
+			return `not tried: the site blocked earlier attempts, so it is left alone until ${new Date(result.retryAt ?? 0).toISOString()}`;
+		case "blocked":
+			return `blocked (HTTP ${String(result.status ?? 0)})`;
+		case "challenge":
+			return `a bot check (${result.vendor ?? "unknown"}) stood in front of the page`;
+		case "http-error":
+			return `HTTP ${String(result.status ?? 0)}`;
+		case "domain-busy":
+			return "not tried: the browser is already reading this site";
+		case "busy":
+			return "not tried: the browser is busy";
+		case "refused":
+			return `refused: ${result.error ?? "not a public URL"}`;
+		default:
+			return `${result.outcome}${result.error === undefined ? "" : `: ${result.error}`}`;
+	}
+}
+
+/**
+ * Read with the reader; if that fails and there is a browser fallback, with a temporary browser tab. Its text is the
+ * page's visible text (`innerText`), not Markdown. A URL the reader refuses to fetch is never tried in the browser.
+ */
+export async function fetchWithFallback(readerUrl: string, value: string, fallback: BrowserPageReader | undefined, options: WebRequestOptions = {}): Promise<WebFetchOutput> {
+	const url = assertFetchableUrl(value);
+	try {
+		return await fetchWeb(readerUrl, url, options);
+	} catch (error) {
+		if (fallback === undefined || options.signal?.aborted === true) throw error;
+		const read = await fallback.fetchPage(url, options.signal === undefined ? {} : { signal: options.signal });
+		if (!read.ok) throw new Error(`${(error as Error).message}; in the browser: ${fallbackFailure(read)}`);
+		assertFetchableUrl(read.finalUrl);
+		const markdown = read.text.trim();
+		if (markdown === "") throw new Error(`${(error as Error).message}; in the browser: the page has no text`);
+		return { url, finalUrl: read.finalUrl, markdown };
+	}
+}
+
+function fetchTool(readerUrl: string, fallback?: BrowserPageReader): ToolRegistration {
 	return defineTool({
 			name: "web_fetch",
 			description: WEB_FETCH_TOOL_DESCRIPTION,
@@ -300,7 +352,7 @@ function fetchTool(readerUrl: string): ToolRegistration {
 			}),
 			callers: ["tools"],
 			async execute(args, _api, context) {
-				const page = await fetchWeb(readerUrl, args.url, { signal: context.abortSignal });
+				const page = await fetchWithFallback(readerUrl, args.url, fallback, { signal: context.abortSignal });
 				const text = untrusted("web-page", page.finalUrl, page.markdown);
 				return {
 					output: [{ type: "text", text }],

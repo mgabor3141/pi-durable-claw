@@ -118,9 +118,8 @@ function recordLog(session: BrowserSession, line: string): void {
 }
 
 /**
- * One page per conversation. Browserless gives each connection its own
- * Chromium, so the page is isolated from every other connection and the
- * browserless timeout is the unavoidable backstop if this process dies.
+ * One page per conversation: a T3 preview tab, in the browser the harness's broker holds the one connection to
+ * (`browser-broker.ts`). Browserless's timeout is the unavoidable backstop if this process dies.
  */
 export class BrowserSessions {
 	private readonly sessions = new Map<string, BrowserSession>();
