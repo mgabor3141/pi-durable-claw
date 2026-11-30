@@ -18,6 +18,8 @@ interface FakeTab {
 	text: string;
 	url: string;
 	closes: number;
+	/** The bridge was told the page is in use (`SharedBrowserPage.touch`). */
+	touches: number;
 	browserConnected: boolean;
 	emit(event: string, ...args: unknown[]): void;
 	/** How the next click behaves. */
@@ -35,6 +37,7 @@ function fakeBridge(): { provider: SharedBrowserProvider; tabs: FakeTab[]; opens
 			text: `text of ${url}`,
 			url,
 			closes: 0,
+			touches: 0,
 			browserConnected: true,
 			click: async () => undefined,
 			emit: (event, ...args) => {
@@ -59,7 +62,9 @@ function fakeBridge(): { provider: SharedBrowserProvider; tabs: FakeTab[]; opens
 		const shared: SharedBrowserPage = {
 			id: `tab${String(tabs.length + 1)}`,
 			page,
-			touch: () => undefined,
+			touch: () => {
+				tab.touches += 1;
+			},
 			close: async () => {
 				tab.closes += 1;
 				tab.emit("close");
@@ -95,6 +100,17 @@ describe("a thread's browser pages", () => {
 		const after = await sessions.read(THREAD, "tab1", 100);
 		expect(after.text).toBe("text of https://example.com/");
 		expect(bridge.tabs[0]!.closes).toBe(0);
+	});
+
+	it("every call on a page counts as use, so the bridge's idle sweep (30 minutes unviewed and unused) leaves it", async () => {
+		const bridge = fakeBridge();
+		const { sessions } = sessionsOn(bridge);
+		await sessions.open(THREAD, { url: "https://example.com", maxChars: 100 });
+		const before = bridge.tabs[0]!.touches;
+		await sessions.read(THREAD, "tab1", 100);
+		await sessions.act(THREAD, "tab1", [{ action: "click", selector: "#a" }]);
+		await expect(sessions.act(THREAD, "tab1", [{ action: "fill", selector: "#hidden", text: "x" }])).rejects.toThrow();
+		expect(bridge.tabs[0]!.touches - before).toBe(3);
 	});
 
 	it("fails loudly when there is no preview page to open, with no other browser to fall back to", async () => {
