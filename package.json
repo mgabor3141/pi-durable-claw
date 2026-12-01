@@ -21,7 +21,7 @@
     "@earendil-works/pi-env": "1.6.0",
     "@earendil-works/pi-mcp": "1.6.0",
     "@earendil-works/pi-schema": "1.6.0",
-    "@mgabor3141/pi-durable-t3": "github:mgabor3141/pi-durable-t3#bdb70799025da1a2b0ccdef423ac50d6b2ebe1c7",
+    "@mgabor3141/pi-durable-t3": "github:mgabor3141/pi-durable-t3#1cd2367e8b7ad34fa8e8cf74ed9f5454f0245562",
     "@vectorize-io/hindsight-client": "1.2.0",
     "playwright-core": "1.64.1",
     "tldts": "7.5.5"
