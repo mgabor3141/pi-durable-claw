@@ -306,9 +306,10 @@ tenth of the input price (Anthropic's numbers). How long is the client's choice 
 1.25× the input price, or an hour, written at 2×.
 
 - A thread a person started (in T3, a fork or a side chat of one) is cached for an hour: a pause of ten minutes
-  should not cost the whole context again.
-- A thread an agent started (`thread_prompt`) or a scheduled task's own thread keeps pi's default of 5 minutes: they
-  rarely pause and resume, so the dearer write would buy nothing. Claude Code makes the same split.
+  should not cost the whole context again. A scheduled task starts its threads as whoever created it, as T3's does: a
+  task you created in T3 gets the hour too.
+- A thread an agent started (`thread_prompt`, or a task an agent scheduled) keeps pi's default of 5 minutes: such
+  threads rarely pause and resume, so the dearer write would buy nothing. Claude Code makes the same split.
 
 How long a cache lasts, as the harness counts it (`src/prompt-cache.ts`): the model's `promptCache` in pi's catalog,
 in seconds for the short and the long retention, else Anthropic's two lifetimes for a provider that reports its cache
