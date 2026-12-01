@@ -6,11 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider, type AssistantMessage, type Message } from "@earendil-works/pi-ai";
-import { createRegistry, defineExtension, GenerationTask, Harness, hook, type EntryRecord } from "@earendil-works/pi-durable";
+import { createRegistry, defineExtension, defineTool, GenerationTask, Harness, hook, type EntryRecord } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterEach, expect, it } from "vitest";
-import { cacheMissExtension, cacheMissOf, type CacheMiss } from "../src/cache-misses.ts";
+import { cacheMissExtension, cacheMissOf, type CacheMiss, type PromptStartRewrite } from "../src/cache-misses.ts";
+import { object } from "../src/schema.ts";
 import { answerOf, MINUTE as min, T0 } from "./answers.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -123,4 +124,47 @@ it("a Harness tells of a request whose start changed, and of no other", { timeou
 	} finally {
 		await harness.close(ctx);
 	}
+});
+
+// A tool change at a start the model cannot keep rewrites it: told once, with the response that paid for it. Not the
+// system entry a conversation starts with, before which nothing was cached, and not again after a restart.
+it("a Harness tells of a tool change that rewrote a request's start once, and never of a conversation's first request", { timeout: 60_000 }, async () => {
+	const dir = await mkdtemp(join(tmpdir(), "claw-prompt-rewrites-"));
+	dirs.push(dir);
+	const rewrites: PromptStartRewrite[] = [];
+	const tool = (name: string) => defineTool({ name, description: "Nothing.", parameters: object({}), execute: async () => ({ output: [{ type: "text" as const, text: "done" }] }) });
+	const faux = fauxProvider({ provider: "faux" });
+	const models = createModels();
+	models.setProvider(faux.provider);
+	faux.setResponses(Array.from({ length: 10 }, () => () => fauxAssistantMessage("ok")));
+	// Each opening is a start of the harness, as after a deploy; the tools are what its extensions offer then.
+	const open = async (...names: string[]) => {
+		const registry = createRegistry();
+		registry.install(cacheMissExtension(() => undefined, (rewrite) => rewrites.push(rewrite)));
+		registry.install(defineExtension({ name: "tools", tools: names.map(tool) }));
+		const harness = await Harness.open(await openNodeSqliteStorage(join(dir, "durable.db")), { models, registry, env: () => new NodeExecutionEnv({ cwd: dir }) } as never, ctx);
+		const conversation = await harness.root(ctx, { agent: { model: { provider: "faux", modelId: faux.models[0]!.id } } } as never);
+		const turn = async (text: string) => {
+			await conversation.submit({ type: "input", content: text }, ctx);
+			await conversation.waitForIdle(ctx);
+		};
+		return { harness, turn };
+	};
+	let opened = await open("first");
+	await opened.turn("one");
+	await opened.turn("two");
+	expect(rewrites, "the conversation's own start rewrote nothing").toEqual([]);
+	await opened.harness.close(ctx);
+
+	opened = await open("first", "second");
+	await opened.turn("three");
+	expect(rewrites).toEqual([expect.objectContaining({ model: `faux/${faux.models[0]!.id}`, toolsAdded: 1, toolsRemoved: 0 })]);
+	await opened.turn("four");
+	expect(rewrites, "paid for once").toHaveLength(1);
+	await opened.harness.close(ctx);
+
+	opened = await open("first", "second");
+	await opened.turn("five");
+	expect(rewrites, "a restart changed nothing").toHaveLength(1);
+	await opened.harness.close(ctx);
 });

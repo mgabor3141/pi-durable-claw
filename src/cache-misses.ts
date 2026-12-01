@@ -86,16 +86,40 @@ export function cacheMissOf(response: AssistantMessage, before: readonly EntryRe
 }
 
 /**
+ * The rewrite of its start a response was the first to pay for, or `undefined`: a system entry that added or removed
+ * tools at a start the model cannot keep (`appended`), written after the request before this one. `before` are the
+ * conversation's entries before the response, newest first. A context's first request (at the conversation's start,
+ * or the first after a compaction) had nothing cached to lose, so the system entry it opens with is no rewrite; and an
+ * entry older than the request before was paid for by that request.
+ */
+export function promptStartRewriteOf(response: AssistantMessage, before: readonly EntryRecord[], model: CachedModel, conversationId: ConversationId): PromptStartRewrite | undefined {
+	let rewrite: { readonly entry: EntryRecord; readonly toolsAdded: number; readonly toolsRemoved: number } | undefined;
+	for (const entry of before) {
+		if (entry.kind === "pi.compaction") return undefined;
+		// The request before this one (the response itself, should it be committed already, is not).
+		if (answeredOf(entry.model ?? []).some((answer) => answer.timestamp !== response.timestamp)) {
+			if (rewrite === undefined) return undefined;
+			return { conversationId, model: `${model.provider}/${model.id}`, entryId: String(rewrite.entry.id), toolsAdded: rewrite.toolsAdded, toolsRemoved: rewrite.toolsRemoved };
+		}
+		if (rewrite !== undefined || entry.kind !== "pi.system" || appended(entry, model)) continue;
+		const change = entry.model?.[0] as { toolsAdded?: readonly unknown[]; toolsRemoved?: readonly unknown[] } | undefined;
+		const toolsAdded = change?.toolsAdded?.length ?? 0;
+		const toolsRemoved = change?.toolsRemoved?.length ?? 0;
+		if (toolsAdded + toolsRemoved > 0) rewrite = { entry, toolsAdded, toolsRemoved };
+	}
+	return undefined;
+}
+
+/**
  * Tells `missed` of each response that should have read the provider's prompt cache and did not: the cache was
  * written by the request before, to the same model, within its lifetime, and nothing rewrote the start of the
  * request since. Such a miss costs the whole context at the write price, and says that something changed the request's
  * start (a tool's description, a block inserted before the end) or that the provider dropped the entry.
  *
- * `rewritten`, when given, is told once of a system entry that added or removed tools at a start a model cannot keep
- * (a removal, or an addition the model cannot take in place). That is the invalidation itself, not a later response.
+ * `rewritten`, when given, is told of each tool change that rewrote a request's start (`promptStartRewriteOf`), with
+ * the response that paid for it: the invalidation itself, not a miss.
  */
 export function cacheMissExtension(missed: (miss: CacheMiss) => void, rewritten?: (rewrite: PromptStartRewrite) => void): Extension {
-	const reported = new Set<string>();
 	return defineExtension({
 		name: "cache-misses",
 		hooks: [
@@ -107,19 +131,8 @@ export function cacheMissExtension(missed: (miss: CacheMiss) => void, rewritten?
 					const page = await api.entries({ order: "descending" }, LOOK_BACK, undefined, context);
 					const miss = cacheMissOf(message, page.items, model, api.conversationId);
 					if (miss !== undefined) missed(miss);
-					if (rewritten === undefined) return;
-					for (const entry of page.items) {
-						if (entry.kind === "pi.compaction") break;
-						if (entry.kind !== "pi.system" || appended(entry, model)) continue;
-						const change = entry.model?.[0] as { toolsAdded?: readonly unknown[]; toolsRemoved?: readonly unknown[] } | undefined;
-						const toolsAdded = change?.toolsAdded?.length ?? 0;
-						const toolsRemoved = change?.toolsRemoved?.length ?? 0;
-						if (toolsAdded + toolsRemoved === 0) continue;
-						if (reported.has(String(entry.id))) break;
-						reported.add(String(entry.id));
-						rewritten({ conversationId: api.conversationId, model: `${model.provider}/${model.id}`, entryId: String(entry.id), toolsAdded, toolsRemoved });
-						break;
-					}
+					const rewrite = rewritten === undefined ? undefined : promptStartRewriteOf(message, page.items, model, api.conversationId);
+					if (rewrite !== undefined) rewritten?.(rewrite);
 				},
 			}),
 		],
