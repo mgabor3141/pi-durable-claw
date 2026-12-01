@@ -438,7 +438,7 @@ describe("machines", () => {
 			threadOrigin: () => t1,
 			requestApproval: async (api: HookApi, ask: ApprovalAsk, context: typeof BACKGROUND_CONTEXT) => {
 				const state = await api.readSignal(Decision, ask.key, context);
-				if (state !== undefined && "value" in state) return state.value;
+				if (state?.kind === "value") return state.value;
 				asked.push(ask);
 				return { sleep: { signals: [Decision.key(ask.key)] } };
 			},

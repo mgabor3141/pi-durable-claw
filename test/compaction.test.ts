@@ -56,9 +56,9 @@ function fakeApi(summary = "## Goal\nsummarized", entries: Record<string, unknow
 	return { api, prompts };
 }
 
-async function run(compaction: unknown, api: unknown): Promise<{ summary: string } | undefined> {
+async function run(compaction: unknown, api: unknown): Promise<{ kind: string; summary: string } | undefined> {
 	const handlers = compactionExtension().hooks?.[0]?.handlers as { beforeCompact: Function };
-	return (await handlers.beforeCompact(compaction, api, { abortSignal: undefined })) as { summary: string } | undefined;
+	return (await handlers.beforeCompact(compaction, api, { abortSignal: undefined })) as { kind: string; summary: string } | undefined;
 }
 
 describe("compaction", () => {
@@ -71,6 +71,8 @@ describe("compaction", () => {
 		expect(prompts[0]).toContain("## Goal");
 		expect(prompts[0]).toContain("## Critical Context");
 		expect(prompts[0]).toContain("Relevant files");
+		// pi-durable takes a hook's summary only when it says it is one; anything else falls back to its own summarizer.
+		expect(result?.kind).toBe("summary");
 		expect(result?.summary).toContain("## Goal");
 	});
 

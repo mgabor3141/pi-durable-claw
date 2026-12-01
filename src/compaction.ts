@@ -244,7 +244,7 @@ async function summarize(
 	compaction: Parameters<CompactionHooks["beforeCompact"]>[0],
 	api: HookApi,
 	context: Context,
-): Promise<{ summary: string } | undefined> {
+): Promise<{ readonly kind: "summary"; readonly summary: string } | undefined> {
 	const runtime = api as CompactionRuntime;
 	const model = await summaryModel(runtime, context);
 	if (model === undefined) return undefined;
@@ -277,7 +277,7 @@ async function summarize(
 	}
 	if (summary === undefined) return undefined;
 
-	return { summary };
+	return { kind: "summary", summary };
 }
 
 /**
@@ -408,11 +408,11 @@ export function compactionExtension(options: CompactionOptions = {}): Extension 
 						await runtime.commit(async (tx) => {
 							(await tx.doc(LiveDoc, runtime.conversationId)).compactionFailure = { taskId: runtime.taskId, trigger: compaction.reason, error: wait.message };
 						}, context);
-						return { decline: true } as const;
+						return { kind: "decline" } as const;
 					};
 					try {
 						const summary = await summarizeOnConversation(compaction, runtime, context, options);
-						if (summary !== undefined) return { summary };
+						if (summary !== undefined) return { kind: "summary", summary } as const;
 					} catch (error) {
 						if (context.abortSignal?.aborted === true) throw error;
 						if (error instanceof ProviderWaitError) return declined(error);

@@ -100,6 +100,7 @@ export function catalogSection(callable: readonly ToolRegistration[], extensions
  */
 export function codemodeCatalogExtension(): Extension {
 	const tool: Wrap = {
+		kind: "tool",
 		tool: CODEMODE_TOOL_NAME,
 		wrap: (codemode: ToolRegistration) => {
 			if (!codemode.description.includes(SECTION_SENTENCE)) throw new Error(`codemode catalog: the codemode tool's description no longer says "${SECTION_SENTENCE}"`);

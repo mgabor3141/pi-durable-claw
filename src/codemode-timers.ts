@@ -123,6 +123,7 @@ export function withTimers(code: string): string {
  */
 export function codemodeTimersExtension(): Extension {
 	const wrap: Wrap = {
+		kind: "tool",
 		tool: CODEMODE_TOOL_NAME,
 		wrap: (tool: ToolRegistration) => {
 			if (!tool.description.includes(NO_TIMERS)) throw new Error(`codemode timers: the codemode tool's description no longer says "${NO_TIMERS}"`);
