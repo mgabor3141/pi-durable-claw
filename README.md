@@ -158,10 +158,8 @@ for each thing to know. pi-durable would put them in a `<harness>` block with a 
 - A call that was cut off says by what: `Command interrupted by the user; it may have partially run`, `... by another
   agent (<its reason>)` for a thread another agent stopped, `... by a restart of the harness`. A stopped script says
   which calls it had made. A call that did not run says so: `Not run: The user did not allow nas`.
-- The first message after a stop tells the model `[The user stopped your previous turn before it finished.]`, in a
-  line T3 does not show: when you stop the agent while it writes, nothing else in its context says so (the unfinished
-  answer is not sent again). `/continue` and T3's Resume go on in the stopped turn and say nothing. Who stopped it is
-  remembered, not stored: after a restart of the harness the line says only that the turn was stopped.
+- Nothing else is said of a stop: what you send next reaches the model as you sent it. When you stop the agent while
+  it writes, its unfinished answer is not sent again.
 
 Two results keep pi-durable's form. A call that had not started when you pressed Stop gets its result from the run,
 not from a tool, where no extension can change it: `Tool bash was aborted`, in the block. And a text that would be cut
