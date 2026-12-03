@@ -33,7 +33,8 @@ import { setting, settingList } from "./env.ts";
 import { webConfig } from "./web.ts";
 import { BrowserBroker, browserEndpoint } from "./browser-broker.ts";
 import { deviceName, readRemoteEnabled, readStatusFile, statusFile, Tailnet, tailnetUrl, writeRemoteEnabled, type TailnetStatus } from "./tailnet.ts";
-import { attachT3, mintPairingCode } from "@mgabor3141/pi-durable-t3";
+import { attachT3, DESKTOP_APP_ORIGIN, mintPairingCode } from "@mgabor3141/pi-durable-t3";
+import { frontendConfig, pairingText } from "./frontend.ts";
 import { installShutdown } from "./shutdown.ts";
 import { ntfyCheck, ntfyConfig, ntfySender } from "./ntfy.ts";
 import { machineApprovalMs, Machines, type MachinesBridge, machinesCommand } from "./machines.ts";
@@ -123,18 +124,19 @@ async function main(): Promise<void> {
 	const stateDir = join(root, "t3");
 	const scratchDir = join(WORKSPACE_HOME, "scratch");
 	const listen = { host: line.listen, port: PORT };
+	if (line.command === "remote") {
+		process.exit(await remoteCommand(root, line.argument ?? "on"));
+	}
+	// Which web app is served and which web apps served elsewhere may call (`frontend.ts`). Read first: a value that
+	// cannot work stops the start here, before anything is opened, and `pair` prints its links by it.
+	const frontend = frontendConfig(process.env);
 
 	// `pair`: mint a code against the state dir's auth store and exit; the running host reads the store per attempt.
 	// With remote access on and serving HTTPS, the link is the tailnet's, unless CLAW_PUBLIC_URL names another.
 	if (line.command === "pair") {
 		const { code } = mintPairingCode(stateDir);
-		const base = publicUrl(root);
-		console.log(`Pairing code (single use): ${code}`);
-		console.log(`\n  Open in a browser (pairs and opens the web app), or paste into the T3 desktop app's Add computer:\n  ${base}/pair#token=${code}\n`);
+		console.log(pairingText({ code, base: publicUrl(root), label: LABEL, frontend }));
 		return;
-	}
-	if (line.command === "remote") {
-		process.exit(await remoteCommand(root, line.argument ?? "on"));
 	}
 
 	// Models: pi's own files under <root>/pi (auth.json with keys, optionally models.json), read and refreshed in place.
@@ -288,6 +290,10 @@ async function main(): Promise<void> {
 			env: workspaceEnv(workspace.connection, "/"),
 			listen,
 			label: LABEL,
+			// CLAW_WEB_APP: a build of your own, or none; unset, the bridge serves the T3 web app it comes with.
+			...(frontend.webApp === undefined ? {} : { webApp: frontend.webApp }),
+			// T3's desktop app, and the web apps served elsewhere that CLAW_CORS_ORIGINS lets call.
+			corsOrigins: [DESKTOP_APP_ORIGIN, ...frontend.origins],
 			routes: [{ method: "GET", path: OAUTH_CALLBACK_PATH, handle: (request) => oauthCallback(mcp, request) }],
 			commands: [machinesCommand(machines)],
 			titleThread: titleThread(harness, models),
@@ -359,6 +365,9 @@ async function main(): Promise<void> {
 
 	tailnet.start();
 	if (!readRemoteEnabled(root)) log.info("remote access off: `docker compose exec harness claw remote` turns it on");
+	if (frontend.webApp === false) log.info("no web app is served: CLAW_WEB_APP is none");
+	else if (frontend.webApp !== undefined) log.info("the web app served is CLAW_WEB_APP's", { dir: frontend.webApp });
+	if (frontend.origins.length > 0) log.info("web apps served elsewhere may call: CLAW_CORS_ORIGINS", { origins: frontend.origins });
 
 	let stopping = false;
 	const shutdown = async () => {

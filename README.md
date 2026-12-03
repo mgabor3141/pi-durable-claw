@@ -34,10 +34,10 @@ Requirements: a Linux server with Docker (Compose v2) and git, and a model provi
    version and installs it, which takes a few minutes (`docker compose logs -f harness` shows it). The app then
    listens on `127.0.0.1:3775`. If it is not up, the log says why; with no usable credentials the harness restarts
    in a loop.
-4. **Pair:** `docker compose exec harness claw pair` prints a link. Open it in a browser, or paste the
-   code into T3's desktop app (Add computer). If you reach the server by another address, set `CLAW_PUBLIC_URL` so
-   the link matches. Set `CLAW_LABEL` to name the T3 environment (default `claw`). T3 then shows a first-run wizard;
-   skip the project import.
+4. **Pair:** `docker compose exec harness claw pair` prints a link. Open it in a browser, or paste it into T3's
+   desktop app (Settings → Environments → Add environment). If you reach the server by another address, set
+   `CLAW_PUBLIC_URL` so the link matches. Set `CLAW_LABEL` to name the T3 environment (default `claw`). T3 then
+   shows a first-run wizard; skip the project import.
 5. **Set the default model:** T3 → Settings → General → New threads → Model. T3 defaults new threads to the first
    model in the catalog, which may not be one you can use.
 
@@ -74,6 +74,32 @@ Its state, the device's identity, lives in `data/harness/tailscale` and is part 
 Without it, reach the app as before: on the server, an SSH tunnel to `127.0.0.1:3775`, or your own `tailscale serve`
 with `CLAW_PUBLIC_URL` set to its URL (then "Open in VS Code" stays greyed out: it needs an SSH route to the
 workspace).
+
+### The web app (optional)
+
+The harness serves T3's web app, of the T3 release named under "Update" below. Two settings in `.env` change what a
+browser gets:
+
+- **`CLAW_WEB_APP=none`** serves no web app. T3's desktop and phone apps connect as before, and so can a web app
+  served elsewhere (below); the harness's own address answers a browser with a line saying there is no page. It
+  frees no memory and no disk: the files are only read when a browser asks, and they still come with the install.
+  T3's page for approving an outside MCP client is the web app's, so such a client cannot sign in to a harness that
+  serves none.
+- **`CLAW_WEB_APP=/data/web`** serves a build of your own instead, say of a T3 fork: the folder a web build makes,
+  the one holding `index.html`, named as the harness sees it (`data/harness/web` on the server is `/data/web`). The
+  harness speaks what the T3 release it follows speaks, so a build of another release may not work with it. A folder
+  without an `index.html` stops the start.
+- **`CLAW_CORS_ORIGINS=https://app.example`** lets a web app served elsewhere call this harness (several: separate
+  them with commas). A browser lets a page call another address only when that address agrees, and unset, the
+  harness agrees to T3's desktop app alone. With it one web app shows several harnesses: every other claw lists the
+  address of the one that serves the web app, and is added to it with the link `claw pair` prints for that web app
+  (T3 asks "Add this backend?" first). Each harness then has its own entry under Settings → Environments, and its
+  devices under Sharing & access ("Showing access for"). For an https web app the harness needs an https address
+  (remote access, or `CLAW_PUBLIC_URL`): a browser blocks an https page's calls to nearly every plain http one, and
+  `claw pair` prints no link for it otherwise. Listing a web app lets it ask to be paired, no more; **pair only with
+  web apps whose server you trust:** once paired, the page can do in this harness whatever you can, and so can
+  whoever serves it. T3's own hosted web app, `https://app.t3.codes`, is always T3's newest release; it has not been
+  tried with claw.
 
 ### Update
 
