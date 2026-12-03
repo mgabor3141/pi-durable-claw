@@ -15,5 +15,5 @@
 		"verbatimModuleSyntax": true,
 		"forceConsistentCasingInFileNames": true
 	},
-	"include": ["src/**/*.ts", "test/**/*.ts", "launcher/**/*.ts"]
+	"include": ["src/**/*.ts", "test/**/*.ts", "launcher/**/*.ts", "dev/**/*.ts"]
 }

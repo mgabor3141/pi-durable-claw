@@ -900,6 +900,11 @@ allowlists. Its pi packages are peers, so the pi versions are ours: keep every `
 version (`test/one-copy.test.ts` checks it). To try a bridge change, point the dependency at a local checkout
 (`link:../pi-durable-t3`, built with `pnpm build` there).
 
+`dev/memory/` is a rig for the host's memory. It runs this checkout's host with a workspace over SSH on the same
+machine and a model that follows a script, and reports what the process uses through a day's use in two minutes, so a
+change can be compared with what was there before ([its README](dev/memory/README.md)). It needs neither Docker nor a
+model key.
+
 `claw-tailnet` (remote access) is Go, in `tailnet/`: `go test ./...` there (Go 1.27). The harness image builds and tests it;
 for a local `pnpm test` it is not needed (a stand-in program covers the harness's side).
 
