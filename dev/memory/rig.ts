@@ -213,7 +213,9 @@ async function runOnce(options: Options, run: number): Promise<Run> {
 		// The host as the launcher starts it (`node <main> --root ... --listen ... --pubkey-dir ...`), in the environment
 		// a container of the image gives it: the image's settings, then what the run asks for, as `.env` adds to them.
 		const hostEnv = { PATH: process.env["PATH"] ?? "", HOME: homedir(), TMPDIR: tmpdir(), TZ: "UTC", CLAW_PORT: String(hostPort), ...options.image, ...browser, ...(options.bridge === undefined ? {} : { CLAW_RIG_BRIDGE: options.bridge }), ...options.env };
-		const hostArgs = [`--inspect=127.0.0.1:${inspectPort}`, ...options.nodeOptions, ...(options.bridge === undefined ? [] : ["--import", join(HERE, "use-bridge.mjs")]), join(options.claw, "src/host.ts"), "--root", join(state, "data"), "--listen", "127.0.0.1", "--workspace", `127.0.0.1:${sshPort}`, "--pubkey-dir", join(state, "pubkey")];
+		// Another bridge than the installed one is loaded by the host and by its commands alike.
+		const bridgeHook = options.bridge === undefined ? [] : ["--import", join(HERE, "use-bridge.mjs")];
+		const hostArgs = [`--inspect=127.0.0.1:${inspectPort}`, ...options.nodeOptions, ...bridgeHook, join(options.claw, "src/host.ts"), "--root", join(state, "data"), "--listen", "127.0.0.1", "--workspace", `127.0.0.1:${sshPort}`, "--pubkey-dir", join(state, "pubkey")];
 		const host = spawn(process.execPath, hostArgs, { env: hostEnv, stdio: ["ignore", "pipe", "pipe"] });
 		children.push(host);
 		const log = createWriteStream(join(state, "host.log"));
@@ -235,7 +237,7 @@ async function runOnce(options: Options, run: number): Promise<Run> {
 		const inspected = (inspector = await attachInspector(inspectPort));
 
 		// A device, paired with a code the host mints as `claw pair` does.
-		const paired = execFileSync(process.execPath, [join(options.claw, "src/host.ts"), "--root", join(state, "data"), "pair"], { encoding: "utf8", env: hostEnv });
+		const paired = execFileSync(process.execPath, [...bridgeHook, join(options.claw, "src/host.ts"), "--root", join(state, "data"), "pair"], { encoding: "utf8", env: hostEnv });
 		const token = await pair(base, /Pairing code \(single use\): (\S+)/.exec(paired)![1]!);
 		const open = async () => {
 			const client = await connect(base, token);
