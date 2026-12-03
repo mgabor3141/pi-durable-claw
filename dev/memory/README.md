@@ -13,7 +13,9 @@ node dev/memory/rig.ts compare /tmp/claw-rig/results/baseline.json /tmp/claw-rig
 ## What runs
 
 - **The host** is `node src/host.ts --root … --listen … --workspace … --pubkey-dir …`, the command the launcher
-  runs, in an environment that holds only what `--env` adds. Nothing in `src/` knows of the rig.
+  runs, in the environment a container of the image gives it: the image's own settings (the `ENV` lines of this
+  checkout's `images/harness/Dockerfile`, also when `--claw` names another harness; Corepack's come along, which a
+  host never reads), then what `--env` adds, as `.env` does. Nothing in `src/` knows of the rig.
 - **The workspace** is this machine over SSH. The rig starts `sshd` as the current user on loopback, with the settings
   of the workspace image; the key it lets in is the one the host publishes at its start. The session's home and
   temporary directory are folders of the run, so pi-env installs its daemon there and scripts put their files there,
@@ -54,7 +56,7 @@ counts on (the 20 MB really were read), so a setting that breaks one fails the r
 
 ## The numbers
 
-All in MB, for the host process alone.
+For the host process alone, and in MB where it is memory.
 
 - **process, peak and end**: what the process has resident (`VmRSS`), read ten times a second. This is what the
   machine pays. The peak of `big` is the spike; `rest` is what a quiet host sits at after use.
@@ -66,11 +68,15 @@ All in MB, for the host process alone.
 - **after a collection**: the heap and the process after two forced full collections. The heap figure is what the host
   really holds, and it is steady to about 1 MB between runs.
 - **threads**: the most threads the process had. Each running script is one.
+- **processor seconds**: the processor time the process used in the phase, all its threads together, up to the
+  collection at the phase's end. A phase lasts as long as its scenario waits and the model takes, so its length does
+  not show what a change costs in work; this does.
 
-How far to trust a difference, from three runs of one checkout: the heap after a collection repeats within 1 MB; the
-peak of `big` within about 4%; the process after a collection within about 10% from `big` on, because what the
-allocator gives back depends on timing. Use `--runs 3` (the table then shows the middle run of each number) and do not
-read a 20 MB change in a process number as real.
+How far to trust a difference, from repeated runs of one checkout: the heap after a collection repeats within 1 MB;
+the peak of `big` within about 6%; the process after a collection within about 7% before `big` and up to about 20%
+from `big` on, because what goes back to the system then depends on timing; the processor seconds of a phase within
+about 10%, with a phase half as much again in a run now and then. Use `--runs 3` (the table then shows the middle run
+of each number) and do not read a 20 MB change in a process number, or a tenth of a second, as real by itself.
 
 Each phase ends with the forced collections, so the next one starts from a collected heap and its peak can read lower
 than a deployed host's would. `--observe` skips them, for a run that should behave as a deployed host does. `--series`
@@ -82,8 +88,8 @@ adds every reading to the result, for a chart.
 - **In the bridge**: build it in its checkout (`npx tsdown -c build/tsdown.config.mjs`) and pass
   `--bridge ../pi-durable-t3/dist/bridge.js`. The host then loads that file in place of the installed bridge
   (`use-bridge.mjs`); what it imports is still resolved from claw's install, so there is one copy of each package.
-- **A setting**: `--env NAME=value` (the host's environment) and `--node-option --flag` (Node's command line), each as
-  often as needed.
+- **A setting**: `--env NAME=value` (the host's environment, as a line in `.env`), `--unset NAME` (the host without
+  one of the image's own settings) and `--node-option --flag` (Node's command line), each as often as needed.
 
 ## What it needs, and what it does not cover
 
@@ -112,7 +118,8 @@ second. Its cost is the same in every run.
 ## How it compares with a deployed host
 
 Checked on 3 Dec 2026 against a day of one deployed host's `memory` lines (claw `1f26887`, with a browser and remote
-access). There a fresh start had 136 to 175 MB of heap in use and 255 to 280 MB resident, a working host 480 to 660 MB,
-and its spikes reached 0.9 to 1.4 GB with 250 to 440 MB of that on the main heap. The rig at `ca65f87` gives 115 to
+access, in an image from before it set the allocator's limit). There a fresh start had 136 to 175 MB of heap in use
+and 255 to 280 MB resident, a working host 480 to 660 MB, and its spikes reached 0.9 to 1.4 GB with 250 to 440 MB of
+that on the main heap. The rig at `ca65f87`, without that setting too (`--unset MALLOC_MMAP_THRESHOLD_`), gives 115 to
 140 MB and 240 to 311 MB for a fresh start, 350 to 600 MB while working, and a spike of 1.1 GB with 190 MB on the main
 heap.

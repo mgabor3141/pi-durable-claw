@@ -2,9 +2,9 @@
 // model that follows a script, put through a day's use in two minutes while its memory is read from outside.
 //
 //   node dev/memory/rig.ts [--label name] [--runs 1] [--only idle,big] [--size 1] [--env NAME=value]...
-//                          [--node-option --flag]... [--claw /path/to/checkout] [--bridge /path/to/dist/bridge.js]
-//                          [--chrome /path/to/chrome] [--chrome-flag --flag]... [--observe] [--series] [--keep]
-//                          [--port 5360] [--out file.json]
+//                          [--unset NAME]... [--node-option --flag]... [--claw /path/to/checkout]
+//                          [--bridge /path/to/dist/bridge.js] [--chrome /path/to/chrome] [--chrome-flag --flag]...
+//                          [--observe] [--series] [--keep] [--port 5360] [--out file.json]
 //   node dev/memory/rig.ts compare one.json two.json ...
 //
 // README.md beside this file says what each number means and what the rig does not cover.
@@ -32,6 +32,8 @@ const WEB = { acceptBoundedSnapshot: true, acceptDeferredWork: true, acceptCompa
 type Phase = {
 	readonly name: string;
 	readonly seconds: number;
+	/** The processor time the process used in the phase, before the collection at its end. */
+	readonly cpuSeconds: number;
 	/** The process: the most it had resident in the phase, and what it had at the phase's end. */
 	readonly peakRss: number;
 	readonly endRss: number;
@@ -50,6 +52,9 @@ type Result = {
 	readonly claw: string;
 	readonly bridge: string;
 	readonly node: string;
+	/** The image's settings the host ran with, and the ones of them `--unset` left out. */
+	readonly image: Record<string, string>;
+	readonly unset: readonly string[];
 	readonly env: Record<string, string>;
 	readonly nodeOptions: readonly string[];
 	readonly size: number;
@@ -64,6 +69,9 @@ type Options = {
 	/** A Chrome to be the host's browser, as Browserless is for a deployed one. Without it the browser phase is left out. */
 	readonly chrome: string | undefined;
 	readonly chromeFlags: readonly string[];
+	/** The image's settings, without the ones `--unset` names. */
+	readonly image: Record<string, string>;
+	readonly unset: readonly string[];
 	readonly env: Record<string, string>;
 	readonly nodeOptions: readonly string[];
 	readonly scenarios: readonly Scenario[];
@@ -73,6 +81,27 @@ type Options = {
 	readonly series: boolean;
 	readonly keep: boolean;
 };
+
+/**
+ * The harness image's own settings: the `ENV` lines of its Dockerfile, which every harness it runs starts with, since
+ * the launcher hands its environment on. They are this checkout's: `--claw` names another harness, as `claw update`
+ * installs one, not another image.
+ */
+function imageSettings(): Record<string, string> {
+	const file = join(HERE, "../../images/harness/Dockerfile");
+	const lines = readFileSync(file, "utf8").split("\n");
+	const settings: Record<string, string> = {};
+	// The last stage is the image; the ones before it only build what it copies.
+	for (const line of lines.slice(lines.findLastIndex((each) => each.startsWith("FROM ")) + 1)) {
+		if (!line.startsWith("ENV ")) continue;
+		for (const pair of line.slice(4).trim().split(/\s+/)) {
+			const found = /^([A-Za-z_][A-Za-z0-9_]*)=([^\s"'\\$]*)$/.exec(pair);
+			if (found === null) throw new Error(`${file} has an ENV line the rig cannot read (it takes NAME=value pairs without quotes or variables): ${line}`);
+			settings[found[1]!] = found[2]!;
+		}
+	}
+	return settings;
+}
 
 async function runOnce(options: Options, run: number): Promise<Run> {
 	const [hostPort, inspectPort, modelPort, sshPort, chromePort] = [options.port, options.port + 1, options.port + 2, options.port + 3, options.port + 4];
@@ -181,9 +210,9 @@ async function runOnce(options: Options, run: number): Promise<Run> {
 			browser = { BROWSERLESS_URL: `http://127.0.0.1:${chromePort}`, BROWSER_LOCAL_HOSTS: "127.0.0.1" };
 		}
 
-		// The host as the launcher starts it (`node <main> --root ... --listen ... --pubkey-dir ...`), in a clean
-		// environment plus what the run asks for.
-		const hostEnv = { PATH: process.env["PATH"] ?? "", HOME: homedir(), TMPDIR: tmpdir(), TZ: "UTC", CLAW_PORT: String(hostPort), ...browser, ...(options.bridge === undefined ? {} : { CLAW_RIG_BRIDGE: options.bridge }), ...options.env };
+		// The host as the launcher starts it (`node <main> --root ... --listen ... --pubkey-dir ...`), in the environment
+		// a container of the image gives it: the image's settings, then what the run asks for, as `.env` adds to them.
+		const hostEnv = { PATH: process.env["PATH"] ?? "", HOME: homedir(), TMPDIR: tmpdir(), TZ: "UTC", CLAW_PORT: String(hostPort), ...options.image, ...browser, ...(options.bridge === undefined ? {} : { CLAW_RIG_BRIDGE: options.bridge }), ...options.env };
 		const hostArgs = [`--inspect=127.0.0.1:${inspectPort}`, ...options.nodeOptions, ...(options.bridge === undefined ? [] : ["--import", join(HERE, "use-bridge.mjs")]), join(options.claw, "src/host.ts"), "--root", join(state, "data"), "--listen", "127.0.0.1", "--workspace", `127.0.0.1:${sshPort}`, "--pubkey-dir", join(state, "pubkey")];
 		const host = spawn(process.execPath, hostArgs, { env: hostEnv, stdio: ["ignore", "pipe", "pipe"] });
 		children.push(host);
@@ -289,7 +318,7 @@ async function runOnce(options: Options, run: number): Promise<Run> {
 				heldHeap = (await inspected.heap()).used;
 				heldRss = readProcess(host.pid!)?.rss;
 			}
-			phases.push({ name: scenario.name, seconds: readings.seconds, peakRss: readings.peak.rss, endRss: readings.end.rss, peakThreads: readings.peak.threads, heapAtPeak, heapAtEnd, heldHeap, heldRss });
+			phases.push({ name: scenario.name, seconds: readings.seconds, cpuSeconds: readings.cpuSeconds, peakRss: readings.peak.rss, endRss: readings.end.rss, peakThreads: readings.peak.threads, heapAtPeak, heapAtEnd, heldHeap, heldRss });
 		}
 		polling = false;
 		await poll;
@@ -313,14 +342,15 @@ const mb = (value: number | undefined) => (value === undefined ? "-" : String(Ma
 
 function table(result: Result): string {
 	const what = new Map(SCENARIOS.map((scenario) => [scenario.name, scenario.what]));
-	const settings = [...Object.entries(result.env).map(([name, value]) => `${name}=${value}`), ...result.nodeOptions].join(" ");
+	const settings = [...result.unset.map((name) => `without ${name}`), ...Object.entries(result.env).map(([name, value]) => `${name}=${value}`), ...result.nodeOptions].join(" ");
 	const rows = [
 		`${result.label}: claw ${result.claw}, bridge ${result.bridge}, node ${result.node}${settings === "" ? "" : `, ${settings}`}${result.runs.length > 1 ? `, the middle of ${result.runs.length} runs` : ""}`,
-		"             process        heap           after a collection",
-		"phase        peak   end     at peak  end    heap  process    threads  seconds",
+		"             process        heap           after a collection                      processor",
+		"phase        peak   end     at peak  end    heap  process    threads  seconds    seconds",
 	];
-	for (const phase of result.phases) rows.push(`${phase.name.padEnd(10)} ${mb(phase.peakRss)} ${mb(phase.endRss)}      ${mb(phase.heapAtPeak)} ${mb(phase.heapAtEnd)}   ${mb(phase.heldHeap)}    ${mb(phase.heldRss)}      ${String(phase.peakThreads).padStart(5)}    ${String(Math.round(phase.seconds)).padStart(5)}`);
+	for (const phase of result.phases) rows.push(`${phase.name.padEnd(10)} ${mb(phase.peakRss)} ${mb(phase.endRss)}      ${mb(phase.heapAtPeak)} ${mb(phase.heapAtEnd)}   ${mb(phase.heldHeap)}    ${mb(phase.heldRss)}      ${String(phase.peakThreads).padStart(5)}    ${String(Math.round(phase.seconds)).padStart(5)}    ${phase.cpuSeconds.toFixed(1).padStart(7)}`);
 	rows.push("MB. process: all the host has resident. heap: its main JavaScript heap in use, at peak as read twice a second.");
+	rows.push("processor seconds: the processor time the process used, all its threads together; a phase's length is the scenario's.");
 	if (result.phases.some((phase) => phase.heldHeap !== undefined)) rows.push("Each phase ends with a forced collection, so the next starts from a collected heap (--observe leaves that out).");
 	rows.push("");
 	for (const phase of result.phases) rows.push(`${phase.name.padEnd(10)} ${what.get(phase.name) ?? ""}`);
@@ -329,20 +359,25 @@ function table(result: Result): string {
 
 function compare(files: readonly string[]): void {
 	const results = files.map((file) => JSON.parse(readFileSync(file, "utf8")) as Result);
-	const metrics: readonly [string, (phase: Phase) => number | undefined][] = [
-		["process, peak", (phase) => phase.peakRss],
-		["process, after a collection", (phase) => phase.heldRss],
-		["heap, after a collection", (phase) => phase.heldHeap],
+	// MB, and the processor time in seconds to one decimal.
+	const metrics: readonly [string, (phase: Phase) => number | undefined, number][] = [
+		["process, peak", (phase) => phase.peakRss, 0],
+		["process, after a collection", (phase) => phase.heldRss, 0],
+		["heap, after a collection", (phase) => phase.heldHeap, 0],
+		["processor seconds", (phase) => phase.cpuSeconds, 1],
 	];
-	console.log(`${"phase".padEnd(10)} ${"MB".padEnd(28)} ${results.map((result) => result.label.padStart(20)).join(" ")}`);
+	console.log(`${"phase".padEnd(10)} ${"MB (seconds where named)".padEnd(28)} ${results.map((result) => result.label.padStart(20)).join(" ")}`);
 	for (const phase of results[0]!.phases) {
-		for (const [name, read] of metrics) {
+		for (const [name, read, decimals] of metrics) {
 			const first = read(phase);
 			const cells = results.map((result, index) => {
 				const other = result.phases.find((each) => each.name === phase.name);
 				const value = other === undefined ? undefined : read(other);
 				if (value === undefined) return "-".padStart(20);
-				return `${Math.round(value)}${index === 0 || first === undefined ? "" : ` (${value >= first ? "+" : ""}${Math.round(value - first)})`}`.padStart(20);
+				if (index === 0 || first === undefined) return value.toFixed(decimals).padStart(20);
+				// Rounded first, so a difference too small to show is +0 and not -0.
+				const more = Number((value - first).toFixed(decimals));
+				return `${value.toFixed(decimals)} (${more >= 0 ? "+" : ""}${more.toFixed(decimals)})`.padStart(20);
 			});
 			console.log(`${phase.name.padEnd(10)} ${name.padEnd(28)} ${cells.join(" ")}`);
 		}
@@ -360,6 +395,7 @@ async function main(): Promise<void> {
 			only: { type: "string" },
 			size: { type: "string", default: "1" },
 			env: { type: "string", multiple: true, default: [] },
+			unset: { type: "string", multiple: true, default: [] },
 			"node-option": { type: "string", multiple: true, default: [] },
 			claw: { type: "string" },
 			bridge: { type: "string" },
@@ -379,13 +415,24 @@ async function main(): Promise<void> {
 	if (userInfo().username !== WORKSPACE_USER) throw new Error(`the rig runs as the user ${WORKSPACE_USER}, the one the host logs in to its workspace as; this is ${userInfo().username}`);
 	// The label names the run's folder, which sshd's settings file names in turn.
 	if (!/^[A-Za-z0-9._-]+$/.test(values.label)) throw new Error(`--label takes letters, digits, dots, dashes and underscores, not ${JSON.stringify(values.label)}`);
+	const image = imageSettings();
+	const notSet = values.unset.filter((name) => !(name in image));
+	if (notSet.length > 0) throw new Error(`--unset takes a setting of the image, which has ${Object.keys(image).join(", ")}, not ${notSet.join(", ")}`);
 	const options: Options = {
 		label: values.label,
 		claw: resolve(values.claw ?? join(HERE, "..", "..")),
 		bridge: values.bridge === undefined ? undefined : resolve(values.bridge),
 		chrome: values.chrome,
 		chromeFlags: values["chrome-flag"],
-		env: Object.fromEntries(values.env.map((setting) => [setting.slice(0, setting.indexOf("=")), setting.slice(setting.indexOf("=") + 1)])),
+		image: Object.fromEntries(Object.entries(image).filter(([name]) => !values.unset.includes(name))),
+		unset: values.unset,
+		env: Object.fromEntries(
+			values.env.map((setting) => {
+				const at = setting.indexOf("=");
+				if (at < 1) throw new Error(`--env takes NAME=value, not ${JSON.stringify(setting)}`);
+				return [setting.slice(0, at), setting.slice(at + 1)];
+			}),
+		),
 		nodeOptions: values["node-option"],
 		scenarios: SCENARIOS.filter((scenario) => (only === undefined || only.includes(scenario.name)) && (scenario.needs !== "browser" || values.chrome !== undefined)),
 		size: Number(values.size),
@@ -404,6 +451,7 @@ async function main(): Promise<void> {
 		return {
 			name: phase.name,
 			seconds: middle(each.map((one) => one.seconds))!,
+			cpuSeconds: middle(each.map((one) => one.cpuSeconds))!,
 			peakRss: middle(each.map((one) => one.peakRss))!,
 			endRss: middle(each.map((one) => one.endRss))!,
 			peakThreads: middle(each.map((one) => one.peakThreads))!,
@@ -421,6 +469,8 @@ async function main(): Promise<void> {
 		claw: version(options.claw),
 		bridge: options.bridge === undefined ? installed.version : `${version(dirname(dirname(options.bridge)))} (${options.bridge})`,
 		node: process.version,
+		image: options.image,
+		unset: options.unset,
 		env: options.env,
 		nodeOptions: options.nodeOptions,
 		size: options.size,

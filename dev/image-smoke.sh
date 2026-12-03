@@ -66,6 +66,11 @@ grep -q '^running: local-.* (file:/src)' <<<"$installed" || { echo "FAIL: the ha
 # What the harness asks the launcher for T3's Update button: a checkout has no newer version.
 checked="$(compose exec -T harness claw check)"
 grep -q '"current":"local-[0-9]*","latest":null' <<<"$checked" || { echo "FAIL: claw check answered $checked"; exit 1; }
+# The image's allocator setting (images/harness/Dockerfile) is in the container's environment, which the launcher
+# hands on to the harness.
+allocator="$(compose exec -T harness printenv MALLOC_MMAP_THRESHOLD_ || true)"
+[ -n "$allocator" ] || { echo "FAIL: the harness container has no MALLOC_MMAP_THRESHOLD_"; exit 1; }
+echo "the allocator's limit: $allocator"
 
 echo "== pair"
 CODE="$(compose exec -T harness claw pair | sed -n 's/^Pairing code (single use): //p' | head -1)"

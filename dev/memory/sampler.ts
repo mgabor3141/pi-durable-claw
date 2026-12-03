@@ -1,30 +1,46 @@
 // What the host process uses, read from outside it: `/proc` many times a second (a peak lasts seconds), and the
 // inspector at a phase's end (the heap as the host's own memory log reports it, and what is left after a collection).
+// Processor time too: a phase lasts as long as its scenario waits, so only this shows what a change costs in work.
 import { readFileSync } from "node:fs";
 
-/** A reading of the process, in MB: all it has resident, the part that is its own (not files it maps), and its threads. */
-export type Reading = { readonly rss: number; readonly anon: number; readonly threads: number };
+/**
+ * A reading of the process: in MB, all it has resident and the part that is its own (not files it maps); its threads;
+ * and the processor time it has used since it started, in seconds, all its threads together.
+ */
+export type Reading = { readonly rss: number; readonly anon: number; readonly threads: number; readonly cpu: number };
+
+/** The unit of the times in `/proc/<pid>/stat`: a hundredth of a second on Linux, whatever the kernel's own tick. */
+const TICKS_PER_SECOND = 100;
 
 export function readProcess(pid: number): Reading | undefined {
 	let status: string;
+	let stat: string;
 	try {
 		status = readFileSync(`/proc/${pid}/status`, "utf8");
+		stat = readFileSync(`/proc/${pid}/stat`, "utf8");
 	} catch {
 		return undefined;
 	}
 	const field = (name: string) => Number(new RegExp(`^${name}:\\s+(\\d+)`, "m").exec(status)?.[1] ?? 0);
-	return { rss: field("VmRSS") / 1024, anon: field("RssAnon") / 1024, threads: field("Threads") };
+	// The fields after the command's name, which is in brackets and may hold spaces: the state is the first, the time
+	// in user mode the twelfth and in the kernel the thirteenth.
+	const times = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+	return { rss: field("VmRSS") / 1024, anon: field("RssAnon") / 1024, threads: field("Threads"), cpu: (Number(times[11]) + Number(times[12])) / TICKS_PER_SECOND };
 }
 
-/** A phase's readings: where it ended and the most it reached. */
-export type PhaseReadings = { readonly end: Reading; readonly peak: Reading; readonly seconds: number };
+/** The most a phase reached. */
+type Peak = Pick<Reading, "rss" | "anon" | "threads">;
+/** A phase's readings: where it ended, the most it reached, how long it took and the processor time it used. */
+export type PhaseReadings = { readonly end: Reading; readonly peak: Peak; readonly seconds: number; readonly cpuSeconds: number };
 
 export class Sampler {
 	readonly #pid: number;
 	readonly #timer: NodeJS.Timeout;
-	#peak: Reading = { rss: 0, anon: 0, threads: 0 };
-	#last: Reading = { rss: 0, anon: 0, threads: 0 };
+	#peak: Peak = { rss: 0, anon: 0, threads: 0 };
+	#last: Reading = { rss: 0, anon: 0, threads: 0, cpu: 0 };
 	#since = performance.now();
+	/** The processor time the process had used when the phase began. */
+	#cpuBefore = 0;
 	/** Every reading, for a chart: seconds since the start, then MB. */
 	readonly series: { at: number; phase: string; rss: number; anon: number; threads: number }[] = [];
 	#phase = "start";
@@ -49,12 +65,13 @@ export class Sampler {
 		this.#phase = phase;
 		this.#peak = this.#last;
 		this.#since = performance.now();
+		this.#cpuBefore = this.#last.cpu;
 	}
 
 	/** The phase so far. */
 	phase(): PhaseReadings {
 		this.#read();
-		return { end: this.#last, peak: this.#peak, seconds: (performance.now() - this.#since) / 1000 };
+		return { end: this.#last, peak: this.#peak, seconds: (performance.now() - this.#since) / 1000, cpuSeconds: this.#last.cpu - this.#cpuBefore };
 	}
 
 	stop(): void {

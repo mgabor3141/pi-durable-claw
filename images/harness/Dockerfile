@@ -28,6 +28,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssh-client 
 COPY launcher/launcher.ts /opt/claw/launcher.ts
 COPY images/harness/claw /usr/local/bin/claw
 COPY --from=tailnet /claw-tailnet /usr/local/bin/claw-tailnet
+# glibc's allocator, left to itself, keeps what the harness needed at its largest. It starts out asking the system
+# directly for any block of 128 KB or more, and gives such a block back when it is freed. But it raises that limit by
+# itself: once a larger block has been freed, blocks up to that size (32 MB at most) come from memory the allocator
+# holds on to instead, and little of that goes back. So a script that read a 20 MB file left the harness hundreds of
+# MB larger than what it held. Naming the limit keeps it where it starts. Measured with dev/memory: about 290 MB
+# instead of 600 MB at rest after a day with such scripts and 960 MB instead of 1150 MB at its largest, for a tenth of
+# a second more processor time where four scripts read 20 MB each and none that shows elsewhere. A limit of 1 MB left
+# the largest 60 MB higher. A value of your own in .env takes this one's place.
+ENV MALLOC_MMAP_THRESHOLD_=131072
 WORKDIR /app
 # /data holds everything the harness keeps: storage, bridge state, SSH keys. /app holds the installed harness, which
 # can be downloaded again. `claw` runs the launcher as node, with the image's paths as flags.
