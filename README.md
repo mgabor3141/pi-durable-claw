@@ -469,6 +469,30 @@ The browser is for interaction, not reading. `web_fetch` is the cheap, stateless
 use the browser when a page needs clicks, typing, JavaScript, a screenshot, or a short interactive test. A
 screenshot result is an image block; call `image(shot)` in the same codemode script to attach it.
 
+Beyond CSS selectors, the agent can point as computer use does, attach files and keep downloads (`src/browser.ts`,
+`src/browser-files.ts`); nothing needs to be set up for it:
+
+- **Points of the view.** `browser_screenshot` with `view: true` shows only the view, one image pixel per CSS pixel, and
+  gives its size. `browser_act`'s `click_at` (left, right or middle, once or twice), `move_to`, `drag` and `wheel` take
+  a point of that view, and `type` sends text to whatever has focus. The Browser panel sets the view's size, and the
+  user can resize it: a point is refused when the view is no longer the size of the agent's last screenshot of it, and
+  when it is outside the view. A view larger than every model takes an image whole (more than 1,568 pixels a side or
+  about 1.2 million pixels, Anthropic's smaller tier) is drawn smaller by the browser, and the result gives the scale;
+  the panel's default 1280x800 is drawn as it is.
+- **Attaching files.** `browser_act`'s `attach` gives workspace files to a file input (hidden or not, or its label) or
+  to the file chooser a click opens. The files are read through the workspace's environment and handed to the page as
+  bytes, never as paths: the browser is in another container, and the harness's disk is never read for them. At most
+  20 MB a file and 25 MB in one action: each is held whole in the harness on its way, four to five times over.
+- **Downloads.** What a page downloads during a `browser_act` call is saved in the workspace, in `downloads_dir`
+  (default `~/Downloads`), and the result lists each file's path, size, type and address. The bytes come over the
+  browser's DevTools connection a megabyte at a time and are written through the workspace's environment; no folder is
+  shared between containers. A link to a file, an attachment, a form's answer, another site's file, a `blob:` or
+  `data:` address the page made, and a link with a `download` attribute (fetched once more by the browser, with the
+  page's cookies) are all taken. A name is the server's choice: only its last part is kept, and a name already there
+  gets " (2)". At most 100 MB a file, within the call's minute; a form's answer that the browser took as its own
+  download is reported, not saved. Only during a call: between calls nothing is paused, and a file the user downloads
+  in the Browser panel stays in the browser's container, as before.
+
 Each `browser_open` opens another T3 preview tab, up to four per thread: the thread's other pages stay open, and one
 open too many is refused with the list of what is open. A page is closed only by `browser_close`, by the user, by the
 bridge's sweep or with the browser. A call that fails or runs out of time leaves its page as it is, and a call on a
@@ -492,8 +516,8 @@ profile: mount a profile directory in the Browserless container (a `userDataDir`
 `BROWSERLESS_URL`) to keep them across its restarts. The connection is made at the first use; after a failure,
 callers are answered at once until its backoff is over. A crashed preview tab, or an agent page that would not open,
 restarts the browser only if it then fails a quick check, so one slow site does not close every tab. A sweep closes
-pages and contexts nobody registered (popups, a crashed caller's) after five minutes. A preview tab has no
-upload/download or file chooser; closing the panel closes its tab. The URL is reached from Browserless, not from
+pages and contexts nobody registered (popups, a crashed caller's) after five minutes. The panel itself offers no
+upload, download or file chooser to the user (the agent's `browser_act` does, above); closing the panel closes its tab. The URL is reached from Browserless, not from
 the device, so no host forwarder or proxy is needed.
 
 ## Memory
@@ -923,7 +947,8 @@ ends it after that long (pi-durable's codemode; it does not use the sandbox's 5-
 - The browser keeps logins only in the profile directory you give Browserless (above); without one they end with the
   browser. Live view and human takeover are available through T3's Browser panel
   when `BROWSERLESS_URL` is set; a CAPTCHA, 2FA prompt or payment step that needs you stays blocked.
-- The preview panel serves one page per tab and has no profile store, upload/download or file chooser.
+- The preview panel serves one page per tab and has no profile store. Uploads, downloads and file choosers are the
+  agent's (`browser_act`), not the panel's: a file you download in the panel stays in the browser's container.
 
 ## Shape
 

@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { CDPSession, Download, Page } from "playwright-core";
-import { BROWSER_DOWNLOAD_ERRORS, browserAttachNotAFile, browserAttachTooLarge, browserAttachTooMuch } from "./prompts.ts";
+import { BROWSER_DOWNLOAD_ERRORS, MAX_ATTACH_FILE_MB, MAX_ATTACH_MB, MAX_DOWNLOAD_MB, browserAttachNotAFile, browserAttachTooLarge, browserAttachTooMuch } from "./prompts.ts";
 
 /**
  * The browser's files and the workspace's. The browser runs in another container (Browserless), and the harness's own
@@ -22,8 +22,8 @@ export interface WorkspaceFiles {
  * again), so a call costs the harness four to five times its files for a moment. 25 MB in all is about 120 MB at the
  * peak, which the harness takes beside its usual 300 MB; Playwright's own limit for bytes is 50 MB.
  */
-export const MAX_ATTACH_FILE_BYTES = 20 * 1024 * 1024;
-export const MAX_ATTACH_BYTES = 25 * 1024 * 1024;
+export const MAX_ATTACH_FILE_BYTES = MAX_ATTACH_FILE_MB * 1024 * 1024;
+export const MAX_ATTACH_BYTES = MAX_ATTACH_MB * 1024 * 1024;
 
 /** A file as Playwright gives it to a page: its name, its type (empty: Playwright's guess from the name), its bytes. */
 export interface AttachedFile {
@@ -67,7 +67,7 @@ function value<T>(result: { ok: true; value: T } | { ok: false; error: Error }, 
  * The most one download may weigh. It is never held whole: it goes from the browser to the workspace a megabyte at a
  * time. What bounds it is the workspace's disk and the call's minute, in which it must arrive.
  */
-export const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
+export const MAX_DOWNLOAD_BYTES = MAX_DOWNLOAD_MB * 1024 * 1024;
 /** One read of a download from the browser, and one write of it to the workspace. */
 const DOWNLOAD_CHUNK_BYTES = 1024 * 1024;
 /** Where downloads go when the call names no folder. */

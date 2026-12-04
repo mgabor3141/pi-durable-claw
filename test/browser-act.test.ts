@@ -11,7 +11,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { AddressInfo } from "node:net";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { BrowserSessions, type SharedBrowserProvider } from "../src/browser.ts";
+import { BrowserSessions, browserTools, type SharedBrowserProvider } from "../src/browser.ts";
 import type { WorkspaceFiles } from "../src/browser-files.ts";
 import { fitForModels, imageSize } from "../src/images.ts";
 import { BROWSER_DOWNLOAD_ERRORS, BROWSER_NOTES, browserAttachTarget, browserAttachTooLarge, browserAttachTooMuch, browserNoFileChooser, browserPointOutside, browserViewChanged } from "../src/prompts.ts";
@@ -407,5 +407,24 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			expect(moved.notes.filter((note) => note.includes("downloaded"))).toEqual([]);
 			expect(moved.downloads).toBeUndefined();
 		});
+	});
+
+	it("as the tools give it: the view's size beside the screenshot, and the downloads before the page's text, as untrusted data", async () => {
+		const tools = browserTools({ previewBrowser: bridge });
+		const call = async (name: string, args: Record<string, unknown>) => {
+			const tool = tools.find((candidate) => candidate.name === name)!;
+			return (await tool.execute(args as never, { conversationId: THREAD, env: workspace.env } as never, BACKGROUND_CONTEXT as never)) as { output: { type: string; text: string }[]; structuredOutput: Record<string, unknown> };
+		};
+		const opened = await call("browser_open", { url: site("/downloads") });
+		const sessionId = opened.structuredOutput["sessionId"] as string;
+		const shot = await call("browser_screenshot", { session_id: sessionId, view: true });
+		expect(shot.structuredOutput).toMatchObject({ type: "image", mimeType: "image/png", view: { width: 1280, height: 800, scale: 1 } });
+		expect(shot.output[0]!.text).toContain("The view is 1280x800 CSS pixels, as is the image");
+		const acted = await call("browser_act", { session_id: sessionId, actions: [{ action: "click", selector: "#bin" }], downloads_dir: "dl-tool" });
+		const path = join(home, "dl-tool", "file.bin");
+		expect(acted.structuredOutput["downloads"]).toEqual([{ url: site("/file.bin"), name: "file.bin", path, bytes: payload.length, type: "application/octet-stream" }]);
+		expect(Object.keys(acted.structuredOutput).slice(0, 6)).toEqual(["sessionId", "url", "title", "status", "notes", "downloads"]);
+		const text = acted.output[0]!.text;
+		expect(text.startsWith(`Note: ${BROWSER_NOTES.downloads(1)}\n\n<untrusted-browser-downloads>\nsaved ${path} (${String(payload.length)} bytes, application/octet-stream) from ${site("/file.bin")}\n</untrusted-browser-downloads>\n\n<untrusted-browser-page`)).toBe(true);
 	});
 });
