@@ -237,6 +237,10 @@ the connection, ending what runs there. You allow a machine at its address: when
 user or port, its grants go, and with another host or port, its trusted host key too. The harness
 reaches a machine from its container, as the workspace does: a machine the workspace reaches, it reaches.
 
+`/machines` is yours alone: it is answered only when you type it in T3. The same text sent by an agent (with
+`thread_prompt`, or T3's `t3_thread_send`), by an outside MCP client or as a scheduled task's prompt is a message for
+the model like any other, and grants and revokes nothing.
+
 ## A fixed system prompt
 
 The system prompt is rendered at a thread's first request and then sent byte for byte the same, so the provider's
