@@ -75,6 +75,35 @@ export function imageSize(bytes: Uint8Array): { readonly width: number; readonly
 	return undefined;
 }
 
+/**
+ * The largest size, keeping the shape, at which an image goes to every model as it is: neither side over 1,568 pixels
+ * and no more than 1,568 patches of 28x28. That is the smaller of Anthropic's two tiers ("Coordinates and bounding
+ * boxes", platform.claude.com, which gives this computation); a larger image is shrunk by the provider without a word,
+ * and a point the model reads off it is then in the shrunk image. A screenshot whose points are clicked is made this size
+ * by the browser itself (`browser.ts`), so the scale is the harness's to know and to tell.
+ */
+export function fitForModels(width: number, height: number): { readonly width: number; readonly height: number } {
+	const PATCH = 28;
+	const EDGE = 1_568;
+	const PATCHES = 1_568;
+	const fits = (w: number, h: number) => Math.ceil(w / PATCH) * PATCH <= EDGE && Math.ceil(h / PATCH) * PATCH <= EDGE && Math.ceil(w / PATCH) * Math.ceil(h / PATCH) <= PATCHES;
+	if (fits(width, height)) return { width, height };
+	if (height > width) {
+		const turned = fitForModels(height, width);
+		return { width: turned.height, height: turned.width };
+	}
+	// The longest width that fits with the same shape: `low` always fits, `high` never does.
+	const aspect = width / height;
+	let low = 1;
+	let high = width;
+	while (low + 1 < high) {
+		const middle = Math.floor((low + high) / 2);
+		if (fits(middle, Math.max(Math.round(middle / aspect), 1))) low = middle;
+		else high = middle;
+	}
+	return { width: low, height: Math.max(Math.round(low / aspect), 1) };
+}
+
 /** Whether an image cannot go to the model as it is: a type providers do not take inline, or over the limits. */
 function overLimits(data: string, mimeType: string, limits: ImageLimits): boolean {
 	if (!INLINE_IMAGE_TYPES.has(mimeType) || data.length > limits.maxBytes) return true;

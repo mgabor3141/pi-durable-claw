@@ -1,6 +1,6 @@
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineTool, type ConversationId, type ToolRegistration } from "@earendil-works/pi-durable";
-import type { Browser, Page } from "playwright-core";
+import type { Browser, CDPSession, Page } from "playwright-core";
 import { assertFetchableUrl } from "./web.ts";
 import { pageNotes, readPage, watchPage, type PageActivity, type PageRead } from "./browser-page.ts";
 import {
@@ -12,6 +12,9 @@ import {
 	BROWSER_NOTES,
 	BROWSER_OPEN_TOOL_DESCRIPTION,
 	BROWSER_SCREENSHOT_NOTE,
+	browserPointOutside,
+	browserViewChanged,
+	browserViewScreenshotNote,
 	BROWSER_SCREENSHOT_TOOL_DESCRIPTION,
 	BROWSER_SNAPSHOT_TOOL_DESCRIPTION,
 	browserAlreadyClosedNote,
@@ -24,7 +27,8 @@ import {
 	browserTruncationNote,
 	type BrowserPageName,
 } from "./prompts.ts";
-import { arr, bool, int, opt, str, union } from "@earendil-works/pi-schema";
+import { arr, bool, int, num, opt, str, union } from "@earendil-works/pi-schema";
+import { fitForModels, imageSize } from "./images.ts";
 import { literal, object } from "./schema.ts";
 import { settingList } from "./env.ts";
 
@@ -95,6 +99,22 @@ interface BrowserSession {
 	url: string;
 	crashed: boolean;
 	closed: boolean;
+	/** The page's own DevTools session, for what Playwright does not offer: the view's size and a scaled screenshot of it. */
+	devtools: Promise<CDPSession> | undefined;
+	/** The view's size in the last screenshot of the view: a point is refused once the view is no longer that size. */
+	shownView: ViewSize | undefined;
+}
+
+/** The size of what a page shows, in CSS pixels. */
+export interface ViewSize {
+	readonly width: number;
+	readonly height: number;
+}
+
+/** A screenshot, and for one of the view, the view's size and how much smaller the image is (1: not at all). */
+export interface BrowserScreenshot {
+	readonly png: Buffer;
+	readonly view?: ViewSize & { readonly scale: number };
 }
 
 /** A page that is gone: why, when this module closed it; otherwise its browser, which tells a lost browser from a closed tab. */
@@ -297,6 +317,8 @@ export class BrowserSessions {
 			url: addressOf(page),
 			crashed: false,
 			closed: false,
+			devtools: undefined,
+			shownView: undefined,
 		};
 		page.setDefaultTimeout(ACTION_TIMEOUT_MS);
 		page.on("console", (message) => {
@@ -345,8 +367,29 @@ export class BrowserSessions {
 		return this.use(conversationId, sessionId, "browser_snapshot", (session) => this.snapshot(session, maxChars));
 	}
 
-	async screenshot(conversationId: ConversationId, sessionId: string): Promise<Buffer> {
-		return this.use(conversationId, sessionId, "browser_screenshot", (session) => session.page.screenshot({ type: "png", fullPage: true }));
+	/**
+	 * The whole page, or only the view: one image pixel per CSS pixel, so that a point in the image is the point the
+	 * pointer actions take, unless the view is larger than every model takes an image (`fitForModels`). Then the browser
+	 * draws it smaller and `scale` says by how much; the model divides by it. The harness does not shrink it again
+	 * (`images.ts` only shrinks images over 2000x2000), and no model's provider does either.
+	 */
+	async screenshot(conversationId: ConversationId, sessionId: string, options: { view?: boolean } = {}): Promise<BrowserScreenshot> {
+		return this.use(conversationId, sessionId, "browser_screenshot", async (session) => {
+			if (options.view !== true) return { png: await session.page.screenshot({ type: "png", fullPage: true }) };
+			const view = await viewOf(session);
+			const fitted = fitForModels(view.width, view.height);
+			// A hair under the size wanted: the browser rounds the image's size, and one pixel over would not fit.
+			const scale = fitted.width === view.width ? 1 : (fitted.width - 0.01) / view.width;
+			const shot = await (await devtools(session)).send("Page.captureScreenshot", {
+				format: "png",
+				clip: { x: view.pageX, y: view.pageY, width: view.width, height: view.height, scale },
+				captureBeyondViewport: false,
+			});
+			const png = Buffer.from(shot.data, "base64");
+			const drawn = imageSize(png);
+			session.shownView = { width: view.width, height: view.height };
+			return { png, view: { width: view.width, height: view.height, scale: drawn === undefined ? scale : Math.round((drawn.width / view.width) * 1000) / 1000 } };
+		});
 	}
 
 	/** Close a page. Returns why it was gone already, when it was. */
@@ -456,6 +499,18 @@ export class BrowserSessions {
 		}
 	}
 
+	/**
+	 * A point of the view, checked before the pointer goes there: inside the view, and the view still the size of the last
+	 * screenshot of it. The user's Browser panel sets the view's size, and resizing the panel changes it at any time; a
+	 * point read off a screenshot of another size would land on something else.
+	 */
+	private async pointIn(session: BrowserSession, x: number, y: number): Promise<void> {
+		const view = await viewOf(session);
+		const shown = session.shownView;
+		if (shown !== undefined && (shown.width !== view.width || shown.height !== view.height)) throw new Error(browserViewChanged(shown, view));
+		if (x < 0 || y < 0 || x >= view.width || y >= view.height) throw new Error(browserPointOutside(x, y, view));
+	}
+
 	private async perform(session: BrowserSession, action: BrowserAction): Promise<unknown> {
 		const page = session.page;
 		switch (action.action) {
@@ -495,8 +550,52 @@ export class BrowserSessions {
 			case "reload":
 				await page.reload({ waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
 				return;
+			case "click_at":
+				await this.pointIn(session, action.x, action.y);
+				await page.mouse.click(action.x, action.y, { button: action.button ?? "left", clickCount: action.clicks ?? 1 });
+				return;
+			case "move_to":
+				await this.pointIn(session, action.x, action.y);
+				await page.mouse.move(action.x, action.y);
+				return;
+			case "drag":
+				await this.pointIn(session, action.x, action.y);
+				await this.pointIn(session, action.toX, action.toY);
+				await page.mouse.move(action.x, action.y);
+				await page.mouse.down();
+				// In steps, as a hand moves: a page that follows the pointer sees it travel, not jump.
+				await page.mouse.move(action.toX, action.toY, { steps: 10 });
+				await page.mouse.up();
+				return;
+			case "wheel":
+				await this.pointIn(session, action.x, action.y);
+				await page.mouse.move(action.x, action.y);
+				await page.mouse.wheel(action.deltaX ?? 0, action.deltaY ?? 0);
+				return;
+			case "type":
+				await page.keyboard.type(action.text);
+				return;
 		}
 	}
+}
+
+/** The page's DevTools session, made at its first use; a failed attempt is not kept, so the next call tries again. */
+function devtools(session: BrowserSession): Promise<CDPSession> {
+	if (session.devtools === undefined) {
+		const opening = session.page.context().newCDPSession(session.page);
+		session.devtools = opening;
+		opening.catch(() => {
+			if (session.devtools === opening) session.devtools = undefined;
+		});
+	}
+	return session.devtools;
+}
+
+/** The view as the page shows it now: its size in CSS pixels, without scroll bars, and where it is on the page. */
+async function viewOf(session: BrowserSession): Promise<ViewSize & { pageX: number; pageY: number }> {
+	const metrics = await (await devtools(session)).send("Page.getLayoutMetrics");
+	const view = metrics.cssVisualViewport;
+	return { width: Math.round(view.clientWidth), height: Math.round(view.clientHeight), pageX: view.pageX, pageY: view.pageY };
 }
 
 function snapshotLimit(maxChars: number = MAX_SNAPSHOT_CHARS): number {
@@ -529,7 +628,17 @@ type BrowserAction =
 	| { action: "wait_for"; selector: string; timeoutMs?: number }
 	| { action: "wait"; ms: number }
 	| { action: "evaluate"; expression: string }
-	| { action: "back" | "forward" | "reload" };
+	| { action: "back" | "forward" | "reload" }
+	| { action: "click_at"; x: number; y: number; button?: "left" | "right" | "middle"; clicks?: number }
+	| { action: "move_to"; x: number; y: number }
+	| { action: "drag"; x: number; y: number; toX: number; toY: number }
+	| { action: "wheel"; x: number; y: number; deltaX?: number; deltaY?: number }
+	| { action: "type"; text: string };
+
+/** A coordinate of the view, in CSS pixels. */
+const coordinate = () => num({ minimum: 0, maximum: 100_000 });
+/** How far the wheel turns, in CSS pixels; negative is up or left. */
+const wheelDelta = () => num({ minimum: -100_000, maximum: 100_000 });
 
 const ActionSchema = union([
 	object({ action: literal("goto"), url: str({ minLength: 1, maxLength: 4_000 }) }),
@@ -541,6 +650,17 @@ const ActionSchema = union([
 	object({ action: literal("wait"), ms: int({ minimum: 0, maximum: 10_000 }) }),
 	object({ action: literal("evaluate"), expression: str({ minLength: 1, maxLength: MAX_MESSAGE_CHARS }) }),
 	object({ action: union([literal("back"), literal("forward"), literal("reload")]) }),
+	object({
+		action: literal("click_at"),
+		x: coordinate(),
+		y: coordinate(),
+		button: opt(union([literal("left"), literal("right"), literal("middle")])),
+		clicks: opt(int({ minimum: 1, maximum: 2 })),
+	}),
+	object({ action: literal("move_to"), x: coordinate(), y: coordinate() }),
+	object({ action: literal("drag"), x: coordinate(), y: coordinate(), toX: coordinate(), toY: coordinate() }),
+	object({ action: literal("wheel"), x: coordinate(), y: coordinate(), deltaX: opt(wheelDelta()), deltaY: opt(wheelDelta()) }),
+	object({ action: literal("type"), text: str({ minLength: 1, maxLength: MAX_MESSAGE_CHARS }) }),
 ]);
 
 const SnapshotSchema = object({
@@ -560,6 +680,7 @@ const ScreenshotSchema = object({
 	data: str({ minLength: 1 }),
 	mimeType: literal("image/png"),
 	bytes: int({ minimum: 1 }),
+	view: opt(object({ width: int({ minimum: 1 }), height: int({ minimum: 1 }), scale: num({ minimum: 0, maximum: 1 }) })),
 });
 
 /** Turn an evaluate result into bounded text the model can read. */
@@ -642,17 +763,17 @@ export function browserTools(late: { readonly previewBrowser?: SharedBrowserProv
 		defineTool({
 			name: "browser_screenshot",
 			description: BROWSER_SCREENSHOT_TOOL_DESCRIPTION,
-			parameters: object({ session_id: str({ minLength: 1, maxLength: 100 }) }),
+			parameters: object({ session_id: str({ minLength: 1, maxLength: 100 }), view: opt(bool()) }),
 			structuredOutputSchema: ScreenshotSchema,
 			outputLimits: { maxBytes: 4_500_000 },
 			callers: ["tools"],
 			async execute(args, api) {
-				const png = await sessions.screenshot(api.conversationId, args.session_id);
+				const { png, view } = await sessions.screenshot(api.conversationId, args.session_id, { view: args.view === true });
 				if (png.length > MAX_SCREENSHOT_BYTES) throw new Error(`screenshot is too large (${png.length} bytes); the page is too tall`);
 				const data = png.toString("base64");
 				return {
-					output: [{ type: "text", text: BROWSER_SCREENSHOT_NOTE }],
-					structuredOutput: { type: "image", data, mimeType: "image/png", bytes: png.length },
+					output: [{ type: "text", text: view === undefined ? BROWSER_SCREENSHOT_NOTE : browserViewScreenshotNote(view) }],
+					structuredOutput: { type: "image", data, mimeType: "image/png", bytes: png.length, ...(view === undefined ? {} : { view: { width: view.width, height: view.height, scale: view.scale } }) },
 					details: { sessionId: args.session_id, bytes: png.length },
 				};
 			},

@@ -411,6 +411,18 @@ export const BROWSER_CLOSE_TOOL_DESCRIPTION =
 	"Close an open browser page and its tab in the T3 Browser panel. Cookies and logins stay in the browser's profile, and the thread's other pages stay open.";
 
 export const BROWSER_SCREENSHOT_NOTE = "Screenshot ready; call image(shot) to attach it.";
+/** What a script's caller is told of a screenshot of the view: the size its points are in. */
+export function browserViewScreenshotNote(view: { readonly width: number; readonly height: number; readonly scale: number }): string {
+	const size = `${String(view.width)}x${String(view.height)}`;
+	if (view.scale === 1) return `Screenshot of the view ready; call image(shot) to attach it. The view is ${size} CSS pixels, as is the image: a point in the image is the point to give browser_act.`;
+	return `Screenshot of the view ready; call image(shot) to attach it. The view is ${size} CSS pixels; the image is drawn at ${String(view.scale)} of that size, so divide a point you read off the image by ${String(view.scale)} before you give it to browser_act.`;
+}
+export function browserPointOutside(x: number, y: number, view: { readonly width: number; readonly height: number }): string {
+	return `the point (${String(x)}, ${String(y)}) is outside the view, which is ${String(view.width)}x${String(view.height)} CSS pixels from (0, 0) at its top left. Nothing was done. Scroll with a wheel action to bring what you want into the view, then take a new screenshot of it.`;
+}
+export function browserViewChanged(shown: { readonly width: number; readonly height: number }, now: { readonly width: number; readonly height: number }): string {
+	return `the view is now ${String(now.width)}x${String(now.height)} CSS pixels, but your last screenshot of it was ${String(shown.width)}x${String(shown.height)} (the user resized the Browser panel, or the page changed it): a point from that screenshot may now be over something else. Nothing was done. Take a new screenshot with view: true and read the point off it.`;
+}
 export const BROWSER_CLOSED_NOTE = "Browser page closed.";
 export function browserAlreadyClosedNote(why: string): string {
 	return `That browser page was closed already: ${why}.`;
