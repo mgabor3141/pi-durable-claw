@@ -15,6 +15,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { afterEach, expect, it, vi } from "vitest";
 import { imageCheckExtension } from "@mgabor3141/pi-durable-t3";
 import { readTool } from "../src/tools.ts";
+import { fifo, localWorkspace } from "./fixtures/local-workspace.ts";
 import { fitImages, imageFitExtension, imageProcessor, imageSize } from "../src/images.ts";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { crc32, deflateSync } from "node:zlib";
@@ -123,6 +124,25 @@ it("an image over the model's limits is refused without a processor, and shrunk 
 it("a missing file rejects, with no structured output pretending otherwise", async () => {
 	const cwd = await dir();
 	await expect(readTool().execute({ path: join(cwd, "nope.png") } as never, api(cwd) as never, BACKGROUND_CONTEXT)).rejects.toThrow(/nope\.png/);
+});
+
+it("a device or a FIFO is refused by name, not read without end", async () => {
+	const cwd = await dir();
+	const pipe = fifo(join(cwd, "pipe"));
+	const workspace = localWorkspace(cwd);
+	const read = (path: string) =>
+		Promise.race([
+			readTool().execute({ path } as never, { ...api(cwd), env: workspace.env } as never, BACKGROUND_CONTEXT).then(() => "read", (error: Error) => error.message),
+			new Promise((resolve) => setTimeout(() => resolve("still reading"), 2_000)),
+		]);
+	try {
+		expect(await read("pipe")).toBe("pipe: not a regular file (a device, a pipe or a socket), so it is not read. Read from it with bash, with a bound such as head -c or timeout.");
+		// /dev/zero would be the same, and without end; /dev/null ends at once, so it shows the refusal safely.
+		expect(await read("/dev/null")).toMatch(/^\/dev\/null: not a regular file/);
+	} finally {
+		pipe.release();
+		workspace.close();
+	}
 });
 
 it("a script that reads a PNG can show it: the codemode result carries the picture", { timeout: 60_000 }, async () => {

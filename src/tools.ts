@@ -5,6 +5,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { READ_TOOL_DESCRIPTION, SSH_TOOL_DESCRIPTION } from "./prompts.ts";
 import { num, opt, str, union } from "@earendil-works/pi-schema";
 import { literal, object } from "./schema.ts";
+import { regularFileInfo } from "./workspace.ts";
 
 /**
  * The workspace's files and shell: pi-durable's own coding tools, which the model calls directly for a single step and
@@ -49,6 +50,7 @@ export function readTool(images?: ImageProcessor): ToolRegistration {
 			const env = api.env;
 			if (env === undefined) throw new Error("No execution environment is configured");
 			const path = args.path.startsWith("/") ? args.path : posix.join(env.cwd, args.path);
+			await regularFileInfo(env, path, args.path, context);
 			const bytes = await env.readBinaryFile(path, context);
 			if (!bytes.ok) throw new Error(`${args.path}: ${bytes.error.message}`);
 			if (!isImage(bytes.value)) {

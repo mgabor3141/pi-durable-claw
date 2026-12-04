@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
-import type { FileSystem, Result } from "@earendil-works/pi-durable/env";
+import type { FileInfo, FileSystem, Result } from "@earendil-works/pi-durable/env";
+import { notARegularFile } from "./prompts.ts";
 import { HostKeyUnknownError, RemoteExecutionEnv, acceptHostKey, connectSsh, scanHostKey, type Connection, type SshTarget } from "@earendil-works/pi-env";
 
 /** The workspace's one user and its home, where the agent works: its files, AGENTS.md, skills, `~/.mcp.json`. */
@@ -107,5 +108,25 @@ export async function readOwnFile(files: Pick<FileSystem, "openBinaryReader">, p
 		return await Promise.race([read(), late]);
 	} finally {
 		clearTimeout(timer);
+	}
+}
+
+/**
+ * What a path the agent asked `read` or `summarize` for is, before it is read: a device, a FIFO or a socket would be read
+ * without end, into the harness's memory, so it is refused by name (`shown`: the path as the agent wrote it). The info
+ * is that of the file pi-env opens (without waiting for a FIFO's writer); `undefined` when it cannot be opened, for a
+ * reason (not there, a directory) the read that follows reports as it always has.
+ */
+export async function regularFileInfo(files: Pick<FileSystem, "openBinaryReader">, path: string, shown: string, context: Context): Promise<FileInfo | undefined> {
+	const opened = await files.openBinaryReader(path, undefined, context);
+	if (!opened.ok) {
+		if (opened.error.code === "invalid") throw new Error(notARegularFile(shown));
+		return undefined;
+	}
+	try {
+		const info = await opened.value.info(context);
+		return info.ok ? info.value : undefined;
+	} finally {
+		await opened.value.close(context);
 	}
 }
