@@ -382,11 +382,16 @@ and the bridge acts on that time:
 
 - A reset within 5 hours is waited for. T3 shows "Usage limit reached · Resumes 9:40 PM" above the composer, and 30
   seconds after the reset the run goes on by itself, as after `/continue`: nothing is written for the model to read.
-  "Cancel auto-resume" calls it off; Resume or `/continue` goes on at once.
+  "Cancel auto-resume" calls it off, and so does a stop that reaches the thread (an agent's `thread_cancel`, or your
+  Stop on the thread that started it): it then says "Resets …". T3's own Stop button does nothing on a thread that
+  waits. Resume or `/continue` goes on at once.
 - A later reset ends the run: "Resets …", with "Resume at reset" to wait for it after all. With T3's setting
   "Auto-resume limited threads" on, any reset is waited for, however far.
 - A message sent while a thread waits starts nothing. It is queued as behind a working run and delivered when the
   run goes on; "Send now" on it starts it at once and ends the wait.
+- A note (`thread_prompt` with mode "notify") or a `/reload` while a thread waits starts nothing either and does not
+  end the wait: the run goes on at the reset with it in its context. (With a message queued behind the wait, a note
+  starts that message's turn at once.)
 - A thread that waits still counts as working for whoever waits for it: a parent is not told its child failed.
 - The wait survives a restart; a reset that passed while the harness was down is acted on when it starts.
 
