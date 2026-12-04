@@ -3,7 +3,7 @@
 // test starts (skipped where there is none).
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { Socket } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -49,9 +49,13 @@ beforeAll(async () => {
 	}
 	execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(dir, "host_ed25519")]);
 	await writeFile(join(dir, "authorized_keys"), "");
+	// A session of this sshd has a home of its own. pi-env puts its daemon under the home of the user it logs in as and
+	// removes the other daemons it finds there: with the real home, every run of this test took away the daemon of
+	// whatever else on this machine uses pi-env (a developer's own agent, the harness whose workspace this is).
+	await mkdir(join(dir, "home"));
 	await writeFile(
 		join(dir, "sshd_config"),
-		[`Port ${PORT}`, "ListenAddress 127.0.0.1", `HostKey ${join(dir, "host_ed25519")}`, `PidFile ${join(dir, "sshd.pid")}`, `AuthorizedKeysFile ${join(dir, "authorized_keys")}`, "PasswordAuthentication no", "KbdInteractiveAuthentication no", "UsePAM no", "StrictModes no", ""].join("\n"),
+		[`Port ${PORT}`, "ListenAddress 127.0.0.1", `HostKey ${join(dir, "host_ed25519")}`, `PidFile ${join(dir, "sshd.pid")}`, `AuthorizedKeysFile ${join(dir, "authorized_keys")}`, "PasswordAuthentication no", "KbdInteractiveAuthentication no", "UsePAM no", "StrictModes no", `SetEnv HOME=${join(dir, "home")}`, ""].join("\n"),
 	);
 	// OpenSSH 9.8+ penalises an address that connects without logging in (ssh-keyscan, as the gate reads a host key) or
 	// fails to: every test connects from 127.0.0.1, so the penalties are off where this sshd knows the option.
@@ -258,6 +262,8 @@ describe("machines", () => {
 		expect(await machines.gate([{ machine: "box", doing: "bash pwd" }], second as never, BACKGROUND_CONTEXT)).toBeUndefined();
 		const env = await machines.env("box", 1);
 		expect((await exec(env as never, "whoami")).stdout.trim()).toBe(user);
+		// The connection put pi-env's daemon under this sshd's own home, not under the real one.
+		expect((await readdir(join(dir, "home", ".pi", "mobile", "tools"))).filter((name) => name.startsWith("pi-env-"))).toHaveLength(1);
 		expect(machines.hostKeyFingerprint("box")).toMatch(/^SHA256:\S+ \(ED25519\)$/);
 		expect((await readFile(join(dir, "ask", "known_hosts"), "utf8")).split("\n").filter((line) => line.startsWith("claw-machine-box "))).toHaveLength(1);
 		// The child thread is covered; a fork is a thread of its own and asks, now without a host key to show.
