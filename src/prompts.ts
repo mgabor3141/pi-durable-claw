@@ -417,6 +417,23 @@ export function browserViewScreenshotNote(view: { readonly width: number; readon
 	if (view.scale === 1) return `Screenshot of the view ready; call image(shot) to attach it. The view is ${size} CSS pixels, as is the image: a point in the image is the point to give browser_act.`;
 	return `Screenshot of the view ready; call image(shot) to attach it. The view is ${size} CSS pixels; the image is drawn at ${String(view.scale)} of that size, so divide a point you read off the image by ${String(view.scale)} before you give it to browser_act.`;
 }
+export const browserAttachTarget = "attach needs either a selector (a file input, its label, or what opens a file chooser when clicked) or a point (x and y), not both. Nothing was attached.";
+export const browserNoWorkspace = "This call has no workspace, so no file can be attached or downloaded.";
+export function browserNoFileChooser(ms: number): string {
+	return `the click opened no file chooser within ${String(Math.round(ms / 1000))} s, so nothing was attached. Name the page's file input itself (it may be hidden: input[type=file]), or click what opens the chooser.`;
+}
+export function browserAttachNotAFile(path: string): string {
+	return `${path} is not a file. Attach files one by one; a folder cannot be attached.`;
+}
+export function browserAttachTooLarge(path: string, bytes: number, limit: number): string {
+	return `${path} is ${megabytes(bytes)}; a file attached to a page may be ${megabytes(limit)} at most. Nothing was attached.`;
+}
+export function browserAttachTooMuch(bytes: number, limit: number): string {
+	return `these files are ${megabytes(bytes)} together; one attach may give a page ${megabytes(limit)} at most. Nothing was attached; attach them in several actions, if the page takes them one at a time.`;
+}
+function megabytes(bytes: number): string {
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 export function browserPointOutside(x: number, y: number, view: { readonly width: number; readonly height: number }): string {
 	return `the point (${String(x)}, ${String(y)}) is outside the view, which is ${String(view.width)}x${String(view.height)} CSS pixels from (0, 0) at its top left. Nothing was done. Scroll with a wheel action to bring what you want into the view, then take a new screenshot of it.`;
 }

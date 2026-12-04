@@ -13,6 +13,9 @@ import {
 	BROWSER_OPEN_TOOL_DESCRIPTION,
 	BROWSER_SCREENSHOT_NOTE,
 	browserPointOutside,
+	browserAttachTarget,
+	browserNoFileChooser,
+	browserNoWorkspace,
 	browserViewChanged,
 	browserViewScreenshotNote,
 	BROWSER_SCREENSHOT_TOOL_DESCRIPTION,
@@ -29,6 +32,7 @@ import {
 } from "./prompts.ts";
 import { arr, bool, int, num, opt, str, union } from "@earendil-works/pi-schema";
 import { fitForModels, imageSize } from "./images.ts";
+import { readAttachments, type WorkspaceFiles } from "./browser-files.ts";
 import { literal, object } from "./schema.ts";
 import { settingList } from "./env.ts";
 
@@ -343,12 +347,13 @@ export class BrowserSessions {
 		sessionId: string,
 		actions: readonly BrowserAction[],
 		maxChars?: number,
+		workspace?: WorkspaceFiles,
 	): Promise<BrowserSnapshot> {
 		return this.use(conversationId, sessionId, "browser_act", async (session) => {
 			const evaluated: string[] = [];
 			for (const [index, action] of actions.entries()) {
 				try {
-					const value = await this.perform(session, action);
+					const value = await this.perform(session, action, workspace);
 					if (action.action === "evaluate") evaluated.push(clip(evaluateResult(value), MAX_EVALUATE_CHARS).text);
 				} catch (error) {
 					// An action's own timeout is a normal page result, and the page stays as it is.
@@ -511,7 +516,7 @@ export class BrowserSessions {
 		if (x < 0 || y < 0 || x >= view.width || y >= view.height) throw new Error(browserPointOutside(x, y, view));
 	}
 
-	private async perform(session: BrowserSession, action: BrowserAction): Promise<unknown> {
+	private async perform(session: BrowserSession, action: BrowserAction, workspace: WorkspaceFiles | undefined): Promise<unknown> {
 		const page = session.page;
 		switch (action.action) {
 			case "goto":
@@ -575,7 +580,46 @@ export class BrowserSessions {
 			case "type":
 				await page.keyboard.type(action.text);
 				return;
+			case "attach":
+				await this.attach(session, action, workspace);
+				return;
 		}
+	}
+
+	/**
+	 * Give files to the page: to the file input a selector names (or its label), or to the file chooser that a click on
+	 * the selector or at the point opens. The files are read first, so a file that cannot be read clicks nothing.
+	 */
+	private async attach(session: BrowserSession, action: Extract<BrowserAction, { action: "attach" }>, workspace: WorkspaceFiles | undefined): Promise<void> {
+		const page = session.page;
+		const point = action.x !== undefined && action.y !== undefined ? { x: action.x, y: action.y } : undefined;
+		if ((action.selector === undefined) === (point === undefined) || (point === undefined && (action.x !== undefined || action.y !== undefined))) throw new Error(browserAttachTarget);
+		if (workspace === undefined) throw new Error(browserNoWorkspace);
+		const timeout = action.timeoutMs ?? ACTION_TIMEOUT_MS;
+		const files = await readAttachments(workspace, action.files);
+		if (action.selector !== undefined) {
+			const element = await page.waitForSelector(action.selector, { state: "attached", timeout });
+			try {
+				// The harness has no DOM types: the page's element as far as this asks of it.
+				const input = await element.evaluate((node) => {
+					const element = node as unknown as { tagName: string; type?: string; control?: { tagName: string; type?: string } | null };
+					const field = element.tagName === "LABEL" ? element.control : element;
+					return field?.tagName === "INPUT" && field.type === "file";
+				});
+				if (input) return await element.setInputFiles(files, { timeout });
+			} finally {
+				await element.dispose();
+			}
+		}
+		// Anything else is clicked, as a person would, and the chooser it opens gets the files instead of a dialog.
+		if (point !== undefined) await this.pointIn(session, point.x, point.y);
+		const chooser = page.waitForEvent("filechooser", { timeout });
+		chooser.catch(() => undefined);
+		if (point !== undefined) await page.mouse.click(point.x, point.y);
+		else await page.click(action.selector!, { timeout });
+		const opened = await chooser.catch(() => undefined);
+		if (opened === undefined) throw new Error(browserNoFileChooser(timeout));
+		await opened.setFiles(files, { timeout });
 	}
 }
 
@@ -633,7 +677,8 @@ type BrowserAction =
 	| { action: "move_to"; x: number; y: number }
 	| { action: "drag"; x: number; y: number; toX: number; toY: number }
 	| { action: "wheel"; x: number; y: number; deltaX?: number; deltaY?: number }
-	| { action: "type"; text: string };
+	| { action: "type"; text: string }
+	| { action: "attach"; files: string[]; selector?: string; x?: number; y?: number; timeoutMs?: number };
 
 /** A coordinate of the view, in CSS pixels. */
 const coordinate = () => num({ minimum: 0, maximum: 100_000 });
@@ -661,6 +706,14 @@ const ActionSchema = union([
 	object({ action: literal("drag"), x: coordinate(), y: coordinate(), toX: coordinate(), toY: coordinate() }),
 	object({ action: literal("wheel"), x: coordinate(), y: coordinate(), deltaX: opt(wheelDelta()), deltaY: opt(wheelDelta()) }),
 	object({ action: literal("type"), text: str({ minLength: 1, maxLength: MAX_MESSAGE_CHARS }) }),
+	object({
+		action: literal("attach"),
+		files: arr(str({ minLength: 1, maxLength: 4_000 }), { minItems: 1, maxItems: 10 }),
+		selector: opt(str({ minLength: 1, maxLength: 2_000 })),
+		x: opt(coordinate()),
+		y: opt(coordinate()),
+		timeoutMs: opt(int({ minimum: 1, maximum: 60_000 })),
+	}),
 ]);
 
 const SnapshotSchema = object({
@@ -741,8 +794,9 @@ export function browserTools(late: { readonly previewBrowser?: SharedBrowserProv
 			}),
 			structuredOutputSchema: SnapshotSchema,
 			callers: ["tools"],
-			async execute(args, api) {
-				const snapshot = await sessions.act(api.conversationId, args.session_id, args.actions as BrowserAction[], args.max_chars);
+			async execute(args, api, context) {
+				const workspace = api.env === undefined ? undefined : { env: api.env, context };
+				const snapshot = await sessions.act(api.conversationId, args.session_id, args.actions as BrowserAction[], args.max_chars, workspace);
 				return { output: [{ type: "text", text: browserSnapshotPrompt(snapshot) }], structuredOutput: snapshotStructured(snapshot), details: { sessionId: snapshot.sessionId } };
 			},
 		}),

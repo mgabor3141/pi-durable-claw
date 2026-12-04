@@ -1,13 +1,20 @@
 // What browser_act and browser_screenshot do beyond selectors (src/browser.ts): the pointer at a point of the view, as
-// the view's screenshot shows it, and typing into what has focus. The size rule runs everywhere; the rest needs a
-// Chromium (`CHROMIUM`, see fixtures/chromium.ts).
+// the view's screenshot shows it, typing into what has focus, and files from the workspace given to a page
+// (src/browser-files.ts). The size rule runs everywhere; the rest needs a Chromium (`CHROMIUM`, see
+// fixtures/chromium.ts).
+import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { AddressInfo } from "node:net";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { BrowserSessions, type SharedBrowserProvider } from "../src/browser.ts";
+import type { WorkspaceFiles } from "../src/browser-files.ts";
 import { fitForModels, imageSize } from "../src/images.ts";
-import { browserPointOutside, browserViewChanged } from "../src/prompts.ts";
+import { browserAttachTarget, browserAttachTooLarge, browserAttachTooMuch, browserNoFileChooser, browserPointOutside, browserViewChanged } from "../src/prompts.ts";
 import { CHROMIUM, launchChromium, type LaunchedChromium } from "./fixtures/chromium.ts";
 
 const THREAD = 1 as never;
@@ -29,6 +36,9 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 	let profile: BrowserContext;
 	let server: Server;
 	let port: number;
+	/** The workspace: a folder of this machine, through the same environment interface the harness's workspace has. */
+	let home: string;
+	let workspace: WorkspaceFiles;
 	const opened: Page[] = [];
 	const site = (path: string) => `http://shop.test:${String(port)}${path}`;
 
@@ -46,6 +56,8 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 	};
 
 	beforeAll(async () => {
+		home = await mkdtemp(join(tmpdir(), "claw-browser-act-"));
+		workspace = { env: new NodeExecutionEnv({ cwd: home }), context: BACKGROUND_CONTEXT };
 		launched = await launchChromium(CHROMIUM!);
 		browser = await chromium.connectOverCDP(launched.wsUrl);
 		profile = browser.contexts()[0]!;
@@ -62,6 +74,14 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				document.addEventListener("mouseup", (event) => log("up " + event.clientX + "," + event.clientY));
 			</script>`;
 			const target = (id: string, left: number, top: number) => `<div id="${id}" style="position:absolute;left:${String(left)}px;top:${String(top)}px;width:20px;height:20px;background:#c00"></div>`;
+			// What the page got: each file's name, type, size and bytes, as its script reads them.
+			const shown = `<pre id="log"></pre><script>
+				const show = async (input) => { const lines = []; for (const file of input.files) { const bytes = new Uint8Array(await file.arrayBuffer()); let text = ""; for (const byte of bytes) text += String.fromCharCode(byte); lines.push(file.name + " " + file.type + " " + file.size + " " + btoa(text)); } document.getElementById("log").textContent += lines.join("\\n") + "\\n"; };
+				for (const input of document.querySelectorAll("input[type=file]")) input.addEventListener("change", () => show(input));
+			</script>`;
+			if (request.url === "/upload") {
+				return send(html("Upload", `<form><input type="file" id="file" multiple><label for="hidden" id="label">Pick</label><input type="file" id="hidden" style="display:none"><button type="button" id="choose" style="position:absolute;left:500px;top:100px;width:100px;height:40px" onclick="document.getElementById('hidden').click()">Choose</button><button type="button" id="nothing">Nothing</button></form>${shown}`));
+			}
 			if (request.url === "/targets") return send(html("Targets", `<div style="height:4000px"></div>${target("near", 300, 200)}${target("far", 600, 2500)}<input id="name" style="position:absolute;left:100px;top:400px;width:200px;height:30px">${log}`));
 			response.writeHead(404);
 			response.end();
@@ -75,6 +95,7 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 	});
 
 	afterAll(async () => {
+		if (home !== undefined) await rm(home, { recursive: true, force: true });
 		await browser?.close().catch(() => undefined);
 		server?.closeAllConnections();
 		server?.close();
@@ -204,5 +225,65 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 		expect(seen.x).toBeLessThan(300);
 		await sessions.act(THREAD, page.sessionId, [{ action: "click_at", x: seen.x / scale, y: seen.y / scale }]);
 		expect(await logOf(sessions, page.sessionId)).toContain("click near 0");
+	});
+
+	describe("attaching files from the workspace", () => {
+		/** Every byte value, so the page's copy is compared byte for byte. */
+		const bytes = Buffer.from(Array.from({ length: 512 }, (_, index) => index % 256));
+		const line = (name: string, type: string, content: Buffer) => `${name} ${type} ${String(content.length)} ${content.toString("base64")}`;
+
+		beforeAll(async () => {
+			await writeFile(join(home, "all-bytes.bin"), bytes);
+			await writeFile(join(home, "notes.txt"), "Some notes\n");
+		});
+
+		it("to a file input a selector names: the page reads the same bytes, with the file's name and type", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/upload") });
+			// A relative path is in the workspace's working directory, as read's; an absolute one is anywhere in it.
+			await sessions.act(THREAD, page.sessionId, [{ action: "attach", selector: "#file", files: ["all-bytes.bin", join(home, "notes.txt")] }], undefined, workspace);
+			expect(await logOf(sessions, page.sessionId)).toBe(`${line("all-bytes.bin", "application/octet-stream", bytes)}\n${line("notes.txt", "text/plain", Buffer.from("Some notes\n"))}\n`);
+		});
+
+		it("to a hidden file input through its label", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/upload") });
+			await sessions.act(THREAD, page.sessionId, [{ action: "attach", selector: "#label", files: ["notes.txt"] }], undefined, workspace);
+			expect(await logOf(sessions, page.sessionId)).toBe(`${line("notes.txt", "text/plain", Buffer.from("Some notes\n"))}\n`);
+		});
+
+		it("to the file chooser a click opens, by selector or at a point", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/upload") });
+			await sessions.act(THREAD, page.sessionId, [{ action: "attach", selector: "#choose", files: ["all-bytes.bin"] }], undefined, workspace);
+			await sessions.act(THREAD, page.sessionId, [{ action: "attach", x: 550, y: 120, files: ["notes.txt"] }], undefined, workspace);
+			expect(await logOf(sessions, page.sessionId)).toBe(`${line("all-bytes.bin", "application/octet-stream", bytes)}\n${line("notes.txt", "text/plain", Buffer.from("Some notes\n"))}\n`);
+		});
+
+		it("a click that opens no chooser says so, and attaches nothing", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/upload") });
+			await expect(sessions.act(THREAD, page.sessionId, [{ action: "attach", selector: "#nothing", files: ["notes.txt"], timeoutMs: 1_000 }], undefined, workspace)).rejects.toThrow(
+				`action 1 (attach) failed: ${browserNoFileChooser(1_000)}`,
+			);
+			await expect(sessions.act(THREAD, page.sessionId, [{ action: "attach", files: ["notes.txt"] }], undefined, workspace)).rejects.toThrow(browserAttachTarget);
+		});
+
+		it("a file over the limit, files over it together, or a file that is not there, are refused before anything is clicked", async () => {
+			await writeFile(join(home, "big.bin"), "");
+			await truncate(join(home, "big.bin"), 21 * 1024 * 1024);
+			await writeFile(join(home, "half.bin"), "");
+			await truncate(join(home, "half.bin"), 13 * 1024 * 1024);
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/upload") });
+			await expect(sessions.act(THREAD, page.sessionId, [{ action: "attach", selector: "#choose", files: ["big.bin"] }], undefined, workspace)).rejects.toThrow(
+				browserAttachTooLarge("big.bin", 21 * 1024 * 1024, 20 * 1024 * 1024),
+			);
+			await expect(sessions.act(THREAD, page.sessionId, [{ action: "attach", selector: "#file", files: ["half.bin", "half.bin"] }], undefined, workspace)).rejects.toThrow(
+				browserAttachTooMuch(26 * 1024 * 1024, 25 * 1024 * 1024),
+			);
+			await expect(sessions.act(THREAD, page.sessionId, [{ action: "attach", selector: "#file", files: ["missing.txt"] }], undefined, workspace)).rejects.toThrow("missing.txt: ");
+			expect(await logOf(sessions, page.sessionId)).toBe("");
+		});
 	});
 });
