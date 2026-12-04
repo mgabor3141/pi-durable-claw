@@ -2,7 +2,7 @@
 // the view's screenshot shows it, typing into what has focus, and files from the workspace given to a page
 // (src/browser-files.ts). The size rule runs everywhere; the rest needs a Chromium (`CHROMIUM`, see
 // fixtures/chromium.ts).
-import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { BrowserSessions, type SharedBrowserProvider } from "../src/browser.ts";
 import type { WorkspaceFiles } from "../src/browser-files.ts";
 import { fitForModels, imageSize } from "../src/images.ts";
-import { browserAttachTarget, browserAttachTooLarge, browserAttachTooMuch, browserNoFileChooser, browserPointOutside, browserViewChanged } from "../src/prompts.ts";
+import { BROWSER_DOWNLOAD_ERRORS, BROWSER_NOTES, browserAttachTarget, browserAttachTooLarge, browserAttachTooMuch, browserNoFileChooser, browserPointOutside, browserViewChanged } from "../src/prompts.ts";
 import { CHROMIUM, launchChromium, type LaunchedChromium } from "./fixtures/chromium.ts";
 
 const THREAD = 1 as never;
@@ -39,6 +39,8 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 	/** The workspace: a folder of this machine, through the same environment interface the harness's workspace has. */
 	let home: string;
 	let workspace: WorkspaceFiles;
+	/** 300 KB of every byte value: more than one piece of a DevTools stream's 64 KB default. */
+	const payload = Buffer.from(Array.from({ length: 300_000 }, (_, index) => (index * 7) % 256));
 	const opened: Page[] = [];
 	const site = (path: string) => `http://shop.test:${String(port)}${path}`;
 
@@ -79,6 +81,37 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				const show = async (input) => { const lines = []; for (const file of input.files) { const bytes = new Uint8Array(await file.arrayBuffer()); let text = ""; for (const byte of bytes) text += String.fromCharCode(byte); lines.push(file.name + " " + file.type + " " + file.size + " " + btoa(text)); } document.getElementById("log").textContent += lines.join("\\n") + "\\n"; };
 				for (const input of document.querySelectorAll("input[type=file]")) input.addEventListener("change", () => show(input));
 			</script>`;
+			// Files to download, each a way a browser comes to download one.
+			const page = `
+				<a id="bin" href="/file.bin">a binary file</a>
+				<a id="attachment" href="/attachment">a text marked as an attachment, with a name that tries to leave the folder</a>
+				<form method="post" action="/report"><input name="month" value="2026-11"><button id="send">Send</button></form>
+				<a id="other" href="http://other.test:${String(port)}/file.bin">another site's file</a>
+				<a id="named" download="named.txt" href="/plain.txt">a page the download attribute makes a file</a>
+				<a id="blob" download="made.txt">a file the page's script made</a>
+				<a id="data" download="data.txt" href="data:text/plain;base64,${Buffer.from("data bytes").toString("base64")}">a data: address</a>
+				<a id="huge" href="/huge.bin">a file over the limit</a>
+				<script>document.getElementById("blob").href = URL.createObjectURL(new Blob(["made by the page"], { type: "text/plain" }));</script>`;
+			if (request.url === "/downloads") return send(html("Downloads", page));
+			const file = (headers: Record<string, string>, body: Buffer | string) => {
+				response.writeHead(200, headers);
+				response.end(body);
+			};
+			if (request.url === "/file.bin") return file({ "content-type": "application/octet-stream" }, payload);
+			if (request.url === "/attachment") return file({ "content-type": "text/plain", "content-disposition": 'attachment; filename="../../.ssh/authorized_keys"' }, "not a key\n");
+			if (request.url === "/plain.txt") return file({ "content-type": "text/plain" }, `plain text for ${request.headers.cookie ?? "nobody"}\n`);
+			if (request.url === "/report" && request.method === "POST") {
+				let body = "";
+				request.on("data", (chunk: Buffer) => (body += chunk.toString()));
+				request.on("end", () => file({ "content-type": "text/csv", "content-disposition": "attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.csv" }, `asked,${body}\n`));
+				return;
+			}
+			if (request.url === "/huge.bin") {
+				// Says it is 101 MB, and is never sent: the limit is known from the header.
+				response.writeHead(200, { "content-type": "application/zip", "content-length": String(101 * 1024 * 1024) });
+				response.write(Buffer.alloc(1024));
+				return;
+			}
 			if (request.url === "/upload") {
 				return send(html("Upload", `<form><input type="file" id="file" multiple><label for="hidden" id="label">Pick</label><input type="file" id="hidden" style="display:none"><button type="button" id="choose" style="position:absolute;left:500px;top:100px;width:100px;height:40px" onclick="document.getElementById('hidden').click()">Choose</button><button type="button" id="nothing">Nothing</button></form>${shown}`));
 			}
@@ -284,6 +317,95 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			);
 			await expect(sessions.act(THREAD, page.sessionId, [{ action: "attach", selector: "#file", files: ["missing.txt"] }], undefined, workspace)).rejects.toThrow("missing.txt: ");
 			expect(await logOf(sessions, page.sessionId)).toBe("");
+		});
+	});
+
+	describe("downloads into the workspace", () => {
+		const act = (sessions: BrowserSessions, sessionId: string, actions: Parameters<BrowserSessions["act"]>[2], folder = "dl") => sessions.act(THREAD, sessionId, actions, undefined, workspace, folder);
+
+		it("a link to a file, an attachment, a form's answer and another site's file arrive whole; the page stays", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			const result = await act(sessions, page.sessionId, [{ action: "click", selector: "#bin" }, { action: "click", selector: "#attachment" }, { action: "click", selector: "#send" }, { action: "click", selector: "#other" }]);
+			const folder = join(home, "dl");
+			expect(result.downloads).toEqual([
+				{ url: site("/file.bin"), name: "file.bin", path: join(folder, "file.bin"), bytes: payload.length, type: "application/octet-stream" },
+				{ url: site("/attachment"), name: "authorized_keys", path: join(folder, "authorized_keys"), bytes: 10, type: "text/plain" },
+				{ url: site("/report"), name: "résumé.csv", path: join(folder, "résumé.csv"), bytes: Buffer.byteLength("asked,month=2026-11\n"), type: "text/csv" },
+				{ url: `http://other.test:${String(port)}/file.bin`, name: "file (2).bin", path: join(folder, "file (2).bin"), bytes: payload.length, type: "application/octet-stream" },
+			]);
+			expect(await readFile(join(folder, "file.bin"))).toEqual(payload);
+			expect(await readFile(join(folder, "file (2).bin"))).toEqual(payload);
+			expect(await readFile(join(folder, "résumé.csv"), "utf8")).toBe("asked,month=2026-11\n");
+			// The name that tried to leave the folder kept only its last part; nothing was written outside, and nothing half.
+			expect(await readFile(join(folder, "authorized_keys"), "utf8")).toBe("not a key\n");
+			expect(await readdir(home)).not.toContain(".ssh");
+			expect((await readdir(folder)).sort()).toEqual(["authorized_keys", "file (2).bin", "file.bin", "résumé.csv"]);
+			expect(result).toMatchObject({ title: "Downloads", url: site("/downloads") });
+			expect(result.notes[0]).toBe(BROWSER_NOTES.downloads(4));
+		});
+
+		it("downloads the browser makes itself: a download attribute (fetched again with the page's cookies), a blob, a data: address", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			await act(sessions, page.sessionId, [{ action: "evaluate", expression: `document.cookie = "sid=s3cret"` }]);
+			const result = await act(sessions, page.sessionId, [{ action: "click", selector: "#named" }, { action: "click", selector: "#blob" }, { action: "click", selector: "#data" }], "dl2");
+			const folder = join(home, "dl2");
+			expect(result.downloads).toHaveLength(3);
+			expect(result.downloads).toEqual(
+				expect.arrayContaining([
+					{ url: site("/plain.txt"), name: "named.txt", path: join(folder, "named.txt"), bytes: Buffer.byteLength("plain text for sid=s3cret\n"), type: "text/plain" },
+					expect.objectContaining({ name: "made.txt", path: join(folder, "made.txt"), bytes: Buffer.byteLength("made by the page"), type: "text/plain" }),
+					expect.objectContaining({ name: "data.txt", path: join(folder, "data.txt"), bytes: 10, type: "text/plain" }),
+				]),
+			);
+			expect(await readFile(join(folder, "named.txt"), "utf8")).toBe("plain text for sid=s3cret\n");
+			expect(await readFile(join(folder, "made.txt"), "utf8")).toBe("made by the page");
+			expect(await readFile(join(folder, "data.txt"), "utf8")).toBe("data bytes");
+		});
+
+		it("a goto to a file saves it and leaves the page where it was", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			const result = await act(sessions, page.sessionId, [{ action: "goto", url: site("/attachment") }], "dl3");
+			expect(result.downloads).toEqual([expect.objectContaining({ name: "authorized_keys", path: join(home, "dl3", "authorized_keys") })]);
+			expect(result.url).toBe(site("/downloads"));
+		});
+
+		it("a file over the limit is refused from its header, and nothing is kept", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			const result = await act(sessions, page.sessionId, [{ action: "click", selector: "#huge" }], "dl4");
+			expect(result.downloads).toEqual([{ url: site("/huge.bin"), name: "huge.bin", type: "application/zip", error: BROWSER_DOWNLOAD_ERRORS.tooLarge(101 * 1024 * 1024, 100 * 1024 * 1024, false) }]);
+			// The folder is made at the first file saved, and there was none.
+			expect(await readdir(home)).not.toContain("dl4");
+		});
+
+		it("a download that cannot be written says why, keeps nothing, and leaves no response paused", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			// A folder inside a file cannot be made.
+			await writeFile(join(home, "blocker"), "a file");
+			const result = await act(sessions, page.sessionId, [{ action: "click", selector: "#bin" }], "blocker/inside");
+			expect(result.downloads).toEqual([{ url: site("/file.bin"), name: "file.bin", type: "application/octet-stream", error: expect.stringMatching(/^it could not be saved: /u) }]);
+			expect(result.url).toBe(site("/downloads"));
+			const next = await act(sessions, page.sessionId, [{ action: "goto", url: site("/targets") }], "dl6");
+			expect(next.title).toBe("Targets");
+		});
+
+		it("between calls nothing is paused: a page loads, and a download is the browser's own, as when the user clicks", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			await act(sessions, page.sessionId, [{ action: "click", selector: "#bin" }], "dl5");
+			const tab = opened.at(-1)!;
+			const own = tab.waitForEvent("download");
+			await tab.click("#attachment");
+			expect((await own).suggestedFilename()).toBe("_.._.ssh_authorized_keys");
+			expect(await readdir(join(home, "dl5"))).toEqual(["file.bin"]);
+			const moved = await act(sessions, page.sessionId, [{ action: "goto", url: site("/upload") }], "dl5");
+			expect(moved.title).toBe("Upload");
+			expect(moved.notes.filter((note) => note.includes("downloaded"))).toEqual([]);
+			expect(moved.downloads).toBeUndefined();
 		});
 	});
 });

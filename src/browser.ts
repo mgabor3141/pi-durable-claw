@@ -16,6 +16,7 @@ import {
 	browserAttachTarget,
 	browserNoFileChooser,
 	browserNoWorkspace,
+	browserDownloadsBefore,
 	browserViewChanged,
 	browserViewScreenshotNote,
 	BROWSER_SCREENSHOT_TOOL_DESCRIPTION,
@@ -32,7 +33,7 @@ import {
 } from "./prompts.ts";
 import { arr, bool, int, num, opt, str, union } from "@earendil-works/pi-schema";
 import { fitForModels, imageSize } from "./images.ts";
-import { readAttachments, type WorkspaceFiles } from "./browser-files.ts";
+import { DownloadCatcher, DownloadFolder, readAttachments, type DownloadOutcome, type WorkspaceFiles } from "./browser-files.ts";
 import { literal, object } from "./schema.ts";
 import { settingList } from "./env.ts";
 
@@ -68,6 +69,8 @@ const MAX_SNAPSHOT_CHARS = 20_000;
 const MAX_CONSOLE_LINES = 30;
 const MAX_SCREENSHOT_BYTES = 4_000_000;
 const MAX_EVALUATE_CHARS = 20_000;
+/** What of a call's time its downloads leave for the page's last read and the answer. */
+const DOWNLOAD_MARGIN_MS = 8_000;
 /** How long a bot wall's interstitial (Cloudflare's "Just a moment") gets to let the browser through by itself. */
 const INTERSTITIAL_MS = 8_000;
 /** How many pages that went away are remembered, so a call on one can say what happened to it. */
@@ -86,6 +89,8 @@ export interface BrowserSnapshot {
 	readonly notes: readonly string[];
 	/** Results of evaluate actions from this call, if any. */
 	readonly evaluated?: string;
+	/** Files the page downloaded during this call: where each is in the workspace, or why it is not. */
+	readonly downloads?: readonly DownloadOutcome[];
 }
 
 interface BrowserSession {
@@ -348,23 +353,45 @@ export class BrowserSessions {
 		actions: readonly BrowserAction[],
 		maxChars?: number,
 		workspace?: WorkspaceFiles,
+		downloadsDir?: string,
 	): Promise<BrowserSnapshot> {
 		return this.use(conversationId, sessionId, "browser_act", async (session) => {
-			const evaluated: string[] = [];
-			for (const [index, action] of actions.entries()) {
-				try {
-					const value = await this.perform(session, action, workspace);
-					if (action.action === "evaluate") evaluated.push(clip(evaluateResult(value), MAX_EVALUATE_CHARS).text);
-				} catch (error) {
-					// An action's own timeout is a normal page result, and the page stays as it is.
-					throw new Error(`action ${index + 1} (${action.action}) failed: ${error instanceof Error ? error.message : String(error)}`);
+			// Files the page downloads during the call go to the workspace; the downloads get the call's time, less what
+			// the page's last read and the answer need.
+			const catcher =
+				workspace === undefined ? undefined : await DownloadCatcher.start(await devtools(session), session.page, new DownloadFolder(workspace, downloadsDir), Date.now() + this.toolTimeoutMs - DOWNLOAD_MARGIN_MS);
+			let finished = false;
+			const downloads = async () => {
+				finished = true;
+				return (await catcher?.finish()) ?? [];
+			};
+			try {
+				const evaluated: string[] = [];
+				for (const [index, action] of actions.entries()) {
+					const before = catcher?.started ?? 0;
+					try {
+						const value = await this.perform(session, action, workspace);
+						if (action.action === "evaluate") evaluated.push(clip(evaluateResult(value), MAX_EVALUATE_CHARS).text);
+					} catch (error) {
+						// A navigation that turned into a download never arrives: a goto fails with the browser's "aborted",
+						// and a click may wait for it until it times out. The download is what the action did.
+						if (catcher !== undefined && catcher.started > before) continue;
+						// An action's own timeout is a normal page result, and the page stays as it is.
+						const saved = await downloads();
+						throw new Error(`action ${index + 1} (${action.action}) failed: ${error instanceof Error ? error.message : String(error)}${saved.length === 0 ? "" : ` ${browserDownloadsBefore(saved)}`}`);
+					}
 				}
+				const limit = snapshotLimit(maxChars);
+				// Where the actions went to another address, the page may first show a bot wall's interstitial.
+				const went = actions.some((action) => action.action === "goto" || action.action === "back" || action.action === "forward" || action.action === "reload");
+				const read = went ? await this.arrive(session, limit) : await this.reader(session.page, limit, { activity: session.activity });
+				const saved = await downloads();
+				const snapshot = this.snapshotOf(session, read, limit, false, saved);
+				return evaluated.length === 0 ? snapshot : { ...snapshot, evaluated: clip(evaluated.join("\n\n"), MAX_EVALUATE_CHARS).text };
+			} finally {
+				// However the call ends, no response stays paused.
+				if (!finished) await catcher?.finish();
 			}
-			const limit = snapshotLimit(maxChars);
-			// Where the actions went to another address, the page may first show a bot wall's interstitial.
-			const went = actions.some((action) => action.action === "goto" || action.action === "back" || action.action === "forward" || action.action === "reload");
-			const snapshot = this.snapshotOf(session, went ? await this.arrive(session, limit) : await this.reader(session.page, limit, { activity: session.activity }), limit, false);
-			return evaluated.length === 0 ? snapshot : { ...snapshot, evaluated: clip(evaluated.join("\n\n"), MAX_EVALUATE_CHARS).text };
 		});
 	}
 
@@ -469,7 +496,7 @@ export class BrowserSessions {
 		return this.snapshotOf(session, await this.reader(session.page, limit, { activity: session.activity }), limit, false);
 	}
 
-	private snapshotOf(session: BrowserSession, read: PageRead, limit: number, opened: boolean): BrowserSnapshot {
+	private snapshotOf(session: BrowserSession, read: PageRead, limit: number, opened: boolean, downloads: readonly DownloadOutcome[] = []): BrowserSnapshot {
 		session.url = read.url;
 		// A new page's result names the thread's other pages: what is open is never a guess.
 		const others = opened ? this.pagesOf(session.conversationId).filter((other) => other !== session) : [];
@@ -481,7 +508,8 @@ export class BrowserSessions {
 			truncated: read.chars > limit,
 			console: session.logs.slice(-MAX_CONSOLE_LINES),
 			...(read.status > 0 ? { status: read.status } : {}),
-			notes: [...pageNotes(read), ...(others.length === 0 ? [] : [BROWSER_NOTES.others(others.map(nameOf))])],
+			notes: [...(downloads.length === 0 ? [] : [BROWSER_NOTES.downloads(downloads.length)]), ...pageNotes(read), ...(others.length === 0 ? [] : [BROWSER_NOTES.others(others.map(nameOf))])],
+			...(downloads.length === 0 ? {} : { downloads }),
 		};
 	}
 
@@ -726,6 +754,9 @@ const SnapshotSchema = object({
 	truncated: bool(),
 	console: arr(str()),
 	evaluated: opt(str()),
+	downloads: opt(
+		arr(object({ url: str(), name: str(), path: opt(str()), bytes: opt(int()), type: opt(str()), error: opt(str()) })),
+	),
 });
 
 const ScreenshotSchema = object({
@@ -754,6 +785,7 @@ function snapshotStructured(snapshot: BrowserSnapshot): JsonValue {
 		title: snapshot.title,
 		...(snapshot.status === undefined ? {} : { status: snapshot.status }),
 		notes: [...snapshot.notes],
+		...(snapshot.downloads === undefined ? {} : { downloads: snapshot.downloads.map((download) => ({ ...download })) }),
 		text: snapshot.text,
 		truncated: snapshot.truncated,
 		console: [...snapshot.console],
@@ -791,12 +823,13 @@ export function browserTools(late: { readonly previewBrowser?: SharedBrowserProv
 				session_id: str({ minLength: 1, maxLength: 100 }),
 				actions: arr(ActionSchema, { minItems: 1, maxItems: 20 }),
 				max_chars: opt(int({ minimum: 1, maximum: 100_000 })),
+				downloads_dir: opt(str({ minLength: 1, maxLength: 4_000 })),
 			}),
 			structuredOutputSchema: SnapshotSchema,
 			callers: ["tools"],
 			async execute(args, api, context) {
 				const workspace = api.env === undefined ? undefined : { env: api.env, context };
-				const snapshot = await sessions.act(api.conversationId, args.session_id, args.actions as BrowserAction[], args.max_chars, workspace);
+				const snapshot = await sessions.act(api.conversationId, args.session_id, args.actions as BrowserAction[], args.max_chars, workspace, args.downloads_dir);
 				return { output: [{ type: "text", text: browserSnapshotPrompt(snapshot) }], structuredOutput: snapshotStructured(snapshot), details: { sessionId: snapshot.sessionId } };
 			},
 		}),
