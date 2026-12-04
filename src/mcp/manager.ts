@@ -53,8 +53,8 @@ export interface McpManagerOptions {
 	/** The agent's `~/.mcp.json` (or, in tests, a local file): read at start and again whenever it changes. */
 	readonly source: McpConfigSource;
 	readonly logger?: McpLogger;
-	/** Resolves `${NAME}` in a server's `url` and `headers`: the harness's secrets. */
-	readonly secrets?: SecretResolver;
+	/** Resolves `${NAME}` in a server's `url` and `headers`, and scrubs them from what a server says: the harness's secrets. */
+	readonly secrets?: SecretResolver & { scrub(text: string): string };
 	/** OAuth sign-in for servers without an `Authorization` header (`oauth.ts`); absent, none signs in. */
 	readonly oauth?: McpOAuth;
 	/** Test seam; production uses `StreamableHttpTransport`. */
@@ -284,8 +284,9 @@ export class McpManager {
 		return defineExtension({
 			name: "mcp-servers",
 			sections: [section("mcp-servers", () => mcpServersSection(this.summaries()))],
-			// Status and sign-in may wait on a server; Stop does not.
-			tools: [abortable(this.tool())],
+			// Status and sign-in may wait on a server; Stop does not. Wrapped as a server's tools are: what a server answers
+			// (why it refused a connection, say) may repeat a credential it was sent.
+			tools: [abortable(this.options.wrapTool?.(this.tool()) ?? this.tool())],
 			hooks: [
 				hook(GenerationTask, {
 					beforeRequest: async () => {
@@ -551,7 +552,7 @@ export class McpManager {
 			} catch (error) {
 				state.status = "failed";
 				state.needsSignIn = this.asksSignIn(config, error);
-				state.error = state.needsSignIn ? mcpNeedsSignIn(server) : error instanceof Error ? error.message : String(error);
+				state.error = state.needsSignIn ? mcpNeedsSignIn(server) : this.said(error);
 				state.client = undefined;
 				if (client !== undefined) await client.close().catch(() => {});
 				else if (transport !== undefined) await transport.close().catch(() => {});
@@ -564,6 +565,12 @@ export class McpManager {
 		});
 
 		return state.connecting;
+	}
+
+	/** What a server's failure says, for the log and the agent: with the secrets it may repeat scrubbed. */
+	private said(error: unknown): string {
+		const text = error instanceof Error ? error.message : String(error);
+		return this.options.secrets?.scrub(text) ?? text;
 	}
 
 	/** Try a failed or dropped server again after the next delay, unless the manager is closing, the server left the
@@ -588,7 +595,7 @@ export class McpManager {
 			state.status = "connected";
 			this.options.logger?.info("MCP tools loaded", { server: state.entry.name, tools: tools.length });
 		} catch (error) {
-			state.error = error instanceof Error ? error.message : String(error);
+			state.error = this.said(error);
 			this.options.logger?.warn("MCP tool listing failed", { server: state.entry.name, error: state.error });
 		}
 		// Removed while it listed: drop() may already have uninstalled the extension before the listing failed.

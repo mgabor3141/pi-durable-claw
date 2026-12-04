@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getMcpToolExposure, parseMcpConfig, resolveConnection, workspaceSource } from "../src/mcp/config.ts";
 import { fileSource } from "./fixtures/mcp-config.ts";
 import { fifo, localWorkspace } from "./fixtures/local-workspace.ts";
-import { SecretStore } from "../src/secrets.ts";
+import { SecretStore, withSecrets } from "../src/secrets.ts";
 import { McpManager } from "../src/mcp/manager.ts";
 import { mcpServersSection } from "../src/mcp/section.ts";
 import { createMcpResultSchema, createMcpToolName } from "../src/mcp/tools.ts";
@@ -256,6 +258,47 @@ describe("MCP prompt section", () => {
 });
 
 describe("the MCP manager", () => {
+	it("a credential a server repeats when it refuses a connection is scrubbed from `mcp`'s status and from the log", async () => {
+		const SECRET = "docs-key-0123456789abcdef";
+		const OAUTH = "oauth-access-0123456789abcdef";
+		// A server that says what it was sent when it refuses it, as servers do ("invalid token Bearer …"); this one also
+		// names an OAuth token of the harness's, to show that one scrubbed too.
+		const server = createServer((request, response) => {
+			request.resume();
+			request.on("end", () => {
+				response.writeHead(200, { "content-type": "application/json" });
+				response.end(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32001, message: `invalid credentials: ${String(request.headers.authorization)}, not ${OAUTH}` } }));
+			});
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const directory = await mkdtemp(join(tmpdir(), "pdc-mcp-said-"));
+		tempDirs.push(directory);
+		const secrets = new SecretStore(join(directory, "secrets.json"));
+		await secrets.save("DOCS_TOKEN", SECRET);
+		await secrets.saveOAuthState("wiki", { tokens: { access_token: OAUTH, token_type: "Bearer" } } as never);
+		const config = join(directory, "mcp.json");
+		const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+		await writeFile(config, JSON.stringify({ mcpServers: { docs: { type: "http", url, headers: { Authorization: "Bearer ${DOCS_TOKEN}" } } } }));
+		const logged: string[] = [];
+		const log = { info: (message: string, fields?: unknown) => void logged.push(JSON.stringify({ message, fields })), warn: (message: string, fields?: unknown) => void logged.push(JSON.stringify({ message, fields })) };
+		// As `host.ts` builds it.
+		const manager = new McpManager({ source: fileSource(config), secrets, connectTimeoutMs: 5_000, retryDelaysMs: [60_000], logger: log, wrapTool: (tool) => withSecrets(tool, secrets, log as never) });
+		try {
+			await manager.load();
+			manager.attach(createRegistry());
+			await manager.start();
+			const tool = manager.extension().tools!.find((candidate) => candidate.name === "mcp")!;
+			const result = (await tool.execute({ action: "status" } as never, {} as never, BACKGROUND_CONTEXT)) as { output: { text: string }[] };
+			const said = result.output[0]!.text;
+			expect(said).toContain("invalid credentials: Bearer ${DOCS_TOKEN}, not [wiki OAuth credential]");
+			expect(logged.join("\n")).toContain("invalid credentials: Bearer ${DOCS_TOKEN}, not [wiki OAuth credential]");
+			expect({ model: said.includes(SECRET) || said.includes(OAUTH), log: logged.some((line) => line.includes(SECRET) || line.includes(OAUTH)) }).toEqual({ model: false, log: false });
+		} finally {
+			await manager.close();
+			await new Promise((resolve) => (server.closeAllConnections(), server.close(resolve)));
+		}
+	}, 30_000);
+
 	it("connects an HTTP-style server over an in-memory transport and registers tools only scripts call", async () => {
 		const path = await tempConfig({
 			mcpServers: {
