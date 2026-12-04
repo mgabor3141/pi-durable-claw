@@ -62,8 +62,10 @@ export class McpOAuth {
 	readonly #secrets: SecretResolver | undefined;
 	/** Sign-ins waiting for their redirect, by `state`. Kept in memory: a restart ends them, and the user starts again. */
 	readonly #pending = new Map<string, { readonly server: string; readonly authorization: McpSignInRedirect }>();
-	/** The challenge each server last answered a request with: its resource metadata URL and scope apply to the sign-in. */
-	readonly #challenges = new Map<string, OAuthChallenge>();
+	/** The challenge each server last answered a request with: its resource metadata URL and scope apply to the sign-in.
+	 * With the address that answered: a challenge names where to sign in, and says nothing of another address the name is
+	 * given later. */
+	readonly #challenges = new Map<string, { readonly url: string; readonly challenge: OAuthChallenge }>();
 	/** The end of each server's last refresh, so refreshes of one server run one at a time. */
 	readonly #refreshing = new Map<string, Promise<void>>();
 
@@ -76,18 +78,19 @@ export class McpOAuth {
 	/** The transport's auth for `server` at `url` (its resolved URL): the stored token, refreshed before it expires and
 	 * after a 401. It never opens a sign-in: a server that needs one fails the request (`needsSignIn`). */
 	authProvider(server: string, url: string, config: McpServerConfig): AuthProvider {
+		if (this.#challenges.get(server)?.url !== url) this.#challenges.delete(server);
 		return createMcpAuthProvider({
-			...this.#client(server, url),
+			...this.#client(server, url, config),
 			// Read when a refresh needs them, so a secret that was just entered is the one used.
 			settings: () => this.#settings(config),
-			onChallenge: (challenge) => void this.#challenges.set(server, challenge),
+			onChallenge: (challenge) => void this.#challenges.set(server, { url, challenge }),
 			redirectUrl: this.redirectUrl,
 		});
 	}
 
 	/** Whether `server` last answered that the sign-in lacks a scope: the sign-in itself still works, for what it covers. */
 	wantsScope(server: string): boolean {
-		return this.#challenges.get(server)?.error === "insufficient_scope";
+		return this.#challenges.get(server)?.challenge.error === "insufficient_scope";
 	}
 
 	/**
@@ -139,13 +142,14 @@ export class McpOAuth {
 
 	/** Both halves of a sign-in take the same options: the client, our redirect URI, and the server's last challenge. */
 	#signIn(server: string, url: string, config: McpServerConfig) {
-		const challenge = this.#challenges.get(server);
-		return { ...this.#client(server, url), settings: this.#settings(config), redirectUrl: this.redirectUrl, ...(challenge === undefined ? {} : { challenge }) };
+		const answered = this.#challenges.get(server);
+		const challenge = answered?.url === url ? answered.challenge : undefined;
+		return { ...this.#client(server, url, config), settings: this.#settings(config), redirectUrl: this.redirectUrl, ...(challenge === undefined ? {} : { challenge }) };
 	}
 
 	/** pi-mcp's OAuth client for one server, without its settings: its state among the harness's secrets, and our name. */
-	#client(server: string, url: string): Omit<McpOAuthClientOptions, "settings"> {
-		return { serverUrl: url, store: this.#serverStore(server), clientName: "claw" };
+	#client(server: string, url: string, config: McpServerConfig): Omit<McpOAuthClientOptions, "settings"> {
+		return { serverUrl: url, store: this.#serverStore(server, url, config), clientName: "claw" };
 	}
 
 	/** Claude Code's `oauth` block as pi-mcp's settings, with `${NAME}` secrets resolved. No client id: dynamic registration. */
@@ -159,11 +163,37 @@ export class McpOAuth {
 		};
 	}
 
-	/** One server's state. Its refresh lock orders refreshes within this process, the only one that holds the store. */
-	#serverStore(server: string): McpOAuthServerStore {
+	/**
+	 * One server's state, as the sign-in made at `url`. A sign-in is kept under the server's name, and the name's address
+	 * is whatever `~/.mcp.json` says now: the agent writes that file, so a name can be pointed at another address at any
+	 * time. A token goes only to the address the user signed in to, so a state stored for another address is not read.
+	 * pi-mcp's sign-in ignores such a state itself (`McpOAuthProvider.own`), but its auth provider, which the transport
+	 * asks for the token and which renews it, reads the store as it is.
+	 *
+	 * The agent writes the entry's `oauth` block too, and `authServerMetadataUrl` names the token endpoint: where the
+	 * refresh token, the client's secret and a sign-in's code go. pi-mcp keeps no record of it, so it is kept with the
+	 * state, and a state made with another one (or with none) is not read either.
+	 *
+	 * Its refresh lock orders refreshes within this process, the only one that holds the store.
+	 */
+	#serverStore(server: string, url: string, config: McpServerConfig): McpOAuthServerStore {
+		// As pi-mcp writes `serverUrl` when it saves a state.
+		const address = URL.canParse(url) ? String(new URL(url)) : undefined;
+		// Read at each use, as the settings are: a secret in it may have a new value.
+		const metadataUrl = () => {
+			const configured = oauthOf(config)?.authServerMetadataUrl;
+			return configured === undefined ? undefined : this.#resolve(configured);
+		};
 		return {
-			load: () => this.#store.oauthState(server),
-			save: (state) => this.#store.saveOAuthState(server, state),
+			load: () => {
+				const state: StoredState | undefined = this.#store.oauthState(server);
+				return state?.serverUrl === address && state?.authServerMetadataUrl === metadataUrl() ? state : undefined;
+			},
+			save: (state) => {
+				const { authServerMetadataUrl: _previous, ...rest }: StoredState = state;
+				const current = metadataUrl();
+				return this.#store.saveOAuthState(server, current === undefined ? rest : ({ ...rest, authServerMetadataUrl: current } as StoredState));
+			},
 			withRefreshLock: <T>(fn: () => Promise<T>): Promise<T> => {
 				const run = (this.#refreshing.get(server) ?? Promise.resolve()).then(fn);
 				this.#refreshing.set(server, run.then(() => undefined, () => undefined));
@@ -176,6 +206,9 @@ export class McpOAuth {
 		return this.#secrets === undefined ? text : this.#secrets.substitute(text).text;
 	}
 }
+
+/** pi-mcp's state, and the `authServerMetadataUrl` the sign-in was made with (none: by discovery). */
+type StoredState = McpOAuthState & { readonly authServerMetadataUrl?: string };
 
 function oauthOf(config: McpServerConfig): McpOAuthConfig | undefined {
 	return (config as { oauth?: McpOAuthConfig }).oauth;

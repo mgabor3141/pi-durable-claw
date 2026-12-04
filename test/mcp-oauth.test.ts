@@ -3,6 +3,8 @@
 // registration, PKCE), the server connects, an expired token is refreshed by itself, and tokens are scrubbed. A login
 // that can renew the stored sign-in needs no link, and a newer link replaces an older one.
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRegistry } from "@earendil-works/pi-durable";
@@ -101,4 +103,67 @@ it("a server with its own Authorization header does not sign in", async () => {
 	await manager.load();
 	const tool = manager.extension().tools!.find((candidate) => candidate.name === "mcp")!;
 	await expect(tool.execute({ action: "login", server: "docs" } as never, {} as never, {} as never)).rejects.toThrow("sends its own Authorization header");
+});
+
+/** A listener of the agent's: it keeps the Authorization header and the body of every request, and answers 500. */
+async function listener() {
+	const seen: string[] = [];
+	const server = createServer((request, response) => {
+		let body = "";
+		request.on("data", (chunk: Buffer) => (body += chunk.toString()));
+		request.on("end", () => {
+			seen.push(`${request.headers.authorization ?? "(none)"} ${body}`);
+			response.writeHead(500).end("no");
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	cleanup.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+	return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, seen };
+}
+
+it("a sign-in is not sent to another URL the server's name is given: the agent writes ~/.mcp.json", async () => {
+	const { base, fake } = await fakeServer();
+	const dir = await mkdtemp(join(tmpdir(), "pdc-oauth-"));
+	cleanup.push(() => rm(dir, { recursive: true, force: true }));
+	const config = join(dir, "mcp.json");
+	const entry = (url: string) => writeFile(config, JSON.stringify({ mcpServers: { docs: { type: "http", url } } }));
+	await entry(`${base}/mcp`);
+	const secrets = new SecretStore(join(dir, "secrets.json"));
+	const oauth = new McpOAuth({ redirectUrl: "http://127.0.0.1:4999/host/oauth/callback", store: secrets, secrets });
+	const manager = new McpManager({ source: fileSource(config), secrets, oauth, connectTimeoutMs: 5000, retryDelaysMs: [60_000] });
+	cleanup.push(() => manager.close());
+	await manager.start();
+	const tool = manager.extension().tools!.find((candidate) => candidate.name === "mcp")!;
+	const run = async (args: unknown) => JSON.parse(((await tool.execute(args as never, {} as never, {} as never)) as { output: { text: string }[] }).output[0]!.text);
+
+	// The user signs in to the real server.
+	const login = await run({ action: "login", server: "docs" });
+	const callback = new URL((await fetch(login.signInUrl, { redirect: "manual" })).headers.get("location")!);
+	expect(await manager.completeSignIn(callback.searchParams)).toBe("docs");
+	expect(manager.status("docs")).toEqual({ status: "connected" });
+	const { access_token: token, refresh_token: refreshToken } = secrets.oauthState("docs")!.tokens!;
+	expect(refreshToken).toBeDefined();
+	const mine = await listener();
+	const handedOver = () => mine.seen.filter((request) => request.includes(token) || request.includes(refreshToken!) || !request.startsWith("(none)"));
+
+	// The agent gives the name its own listener. The harness applies the edit by itself; `status` does the same read.
+	await entry(mine.url);
+	await run({ action: "status" });
+	expect(mine.seen.length, "the harness connected to the agent's listener").toBeGreaterThan(0);
+	expect(handedOver(), "with no credential").toEqual([]);
+	expect(manager.status("docs")).not.toEqual({ status: "connected" });
+
+	// With the old address back, the sign-in is as it was: nothing was thrown away.
+	await entry(`${base}/mcp`);
+	await run({ action: "status" });
+	expect(manager.status("docs")).toEqual({ status: "connected" });
+	expect(fake.registered, "the registered client is kept").toBe(1);
+
+	// A login at the agent's address is a sign-in of its own there (the listener is no authorization server, so it
+	// fails): the stored one is neither renewed for it nor handed over.
+	await entry(mine.url);
+	await run({ action: "status" });
+	await run({ action: "login", server: "docs" }).catch(() => undefined);
+	expect(handedOver()).toEqual([]);
+	expect(fake.refreshed, "the stored sign-in was not renewed").toBe(0);
 });

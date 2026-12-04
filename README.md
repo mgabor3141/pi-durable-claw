@@ -633,6 +633,15 @@ refresh on their own, shortly before they expire and after a 401. A server that 
 `secrets.json` and appear in tool output only as
 `[<server> OAuth credential]`. `mcp({ action: "logout", server })` forgets a sign-in.
 
+A sign-in belongs to the entry it was made for: its `url`, and the `authServerMetadataUrl` of its `oauth` block if it
+has one (that document says where a sign-in is renewed). The agent can edit `~/.mcp.json`, so either can change under
+a server's name at any time. The stored sign-in is then not sent to the new address and not renewed through the new
+document, a sign-in in progress is not finished there, and a server that wants one asks for a sign-in of its own.
+With the entry as it was, the old sign-in is used again, unless a sign-in was started under the changed entry
+meanwhile: that replaces it. This protects a sign-in you have made. It does not vouch for an entry: a sign-in is made
+for the entry as it was when its link was made, and the harness does not show you that entry's `url` or `oauth` block
+beside the link.
+
 A sign-in ends when the server no longer accepts its token and nothing renews it: it expired and the server gave no
 refresh token, or you revoked it there. The call that finds out fails with what to do (`it needs a sign-in: call
 tools.mcp({ action: "login", … })`), and the status says the same from then on. Calls the server had accepted before are
