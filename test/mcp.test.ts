@@ -1,12 +1,13 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createRegistry } from "@earendil-works/pi-durable";
 import { createInMemoryTransportPair } from "@earendil-works/pi-mcp/testing";
-import { afterEach, describe, expect, it } from "vitest";
-import { getMcpToolExposure, parseMcpConfig, resolveConnection } from "../src/mcp/config.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { getMcpToolExposure, parseMcpConfig, resolveConnection, workspaceSource } from "../src/mcp/config.ts";
 import { fileSource } from "./fixtures/mcp-config.ts";
+import { fifo, localWorkspace } from "./fixtures/local-workspace.ts";
 import { SecretStore } from "../src/secrets.ts";
 import { McpManager } from "../src/mcp/manager.ts";
 import { mcpServersSection } from "../src/mcp/section.ts";
@@ -132,6 +133,82 @@ describe("MCP configuration", () => {
 		expect(getMcpToolExposure(config, "delete_all")).toBe("hidden");
 		expect(getMcpToolExposure(config, "other")).toBe("codemode");
 		expect(getMcpToolExposure({ url: "https://example.test/mcp", exposure: "hidden" }, "other")).toBe("hidden");
+	});
+});
+
+describe("~/.mcp.json in the workspace", () => {
+	/** The manager the harness builds, on a workspace on this machine; `warnings` are the logged problems. */
+	async function workspaceManager() {
+		const directory = await mkdtemp(join(tmpdir(), "pdc-mcp-ws-"));
+		tempDirs.push(directory);
+		const workspace = localWorkspace(directory);
+		const warnings: { message: string; fields: unknown }[] = [];
+		const logger = { info: () => {}, warn: (message: string, fields?: unknown) => void warnings.push({ message, fields }), error: () => {} };
+		const path = join(directory, ".mcp.json");
+		const manager = new McpManager({ source: workspaceSource(workspace.env, path, BACKGROUND_CONTEXT), logger: logger as never });
+		return { path, manager, warnings, close: async () => (await manager.close(), workspace.close()) };
+	}
+	/** Whether `promise` settles within `ms`. */
+	const settles = (promise: Promise<unknown>, ms: number) =>
+		Promise.race([promise.then(() => true, () => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms))]);
+
+	it("a FIFO in its place is unreadable, and the harness's start goes on", async () => {
+		const { path, manager, warnings, close } = await workspaceManager();
+		const pipe = fifo(path);
+		try {
+			// `host.ts` awaits this before it listens.
+			expect(await settles(manager.load(), 2_000)).toBe(true);
+			expect(warnings.map((each) => each.message)).toEqual(["MCP configuration unreadable"]);
+		} finally {
+			pipe.release();
+			await close();
+		}
+	});
+
+	it("turned into a FIFO while the harness runs, it holds no thread's model request, and the servers stay", async () => {
+		const { path, manager, warnings, close } = await workspaceManager();
+		await writeFile(path, "{}");
+		await manager.load();
+		// The agent, in one bash call: rm ~/.mcp.json && mkfifo ~/.mcp.json
+		await rm(path);
+		const pipe = fifo(path);
+		try {
+			// Every model request of every thread awaits this first (`beforeRequest`, `afterTools`).
+			const recheck = () => (manager as unknown as { recheck(): Promise<void> }).recheck();
+			expect(await settles(Promise.all([recheck(), recheck()]), 2_000)).toBe(true);
+			expect(warnings.map((each) => each.message)).toEqual(["MCP configuration unreadable"]);
+		} finally {
+			pipe.release();
+			await close();
+		}
+	});
+
+	it("a file over 1 MiB is unreadable, and is not read", async () => {
+		const { path, manager, warnings, close } = await workspaceManager();
+		await writeFile(path, "{}");
+		// Sparse: 32 MiB of zero bytes after it, no disk used.
+		await truncate(path, 32 * 1024 * 1024);
+		try {
+			await manager.load();
+			expect(warnings).toEqual([{ message: "MCP configuration unreadable", fields: { errors: [`${path}: larger than 1048576 bytes (33554432)`] } }]);
+		} finally {
+			await close();
+		}
+	});
+
+	it("a read that does not end within 10 s is unreadable", async () => {
+		vi.useFakeTimers();
+		try {
+			const files = { fileInfo: async () => ({ ok: true, value: { mtimeMs: 1, size: 2 } }), openBinaryReader: () => new Promise(() => {}) };
+			const warnings: unknown[] = [];
+			const manager = new McpManager({ source: workspaceSource(files as never, "/home/agent/.mcp.json", BACKGROUND_CONTEXT), logger: { info: () => {}, warn: (...args: unknown[]) => void warnings.push(args), error: () => {} } as never });
+			const loading = manager.load();
+			await vi.advanceTimersByTimeAsync(10_000);
+			await loading;
+			expect(warnings).toEqual([["MCP configuration unreadable", { errors: ["/home/agent/.mcp.json: not read within 10 s"] }]]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

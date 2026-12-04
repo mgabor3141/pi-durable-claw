@@ -1,6 +1,7 @@
 import { basename, dirname, join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { readOwnFile } from "./workspace.ts";
 
 /** One skill as the system prompt sees it: metadata only, never the body. */
 export interface Skill {
@@ -66,7 +67,7 @@ function isSkillPath(path: string): boolean {
 }
 
 async function loadSkill(env: ExecutionEnv, path: string, context: Context): Promise<Skill | undefined> {
-	const result = await env.readTextFile(path, context);
+	const result = await readOwnFile(env, path, context);
 	if (!result.ok) return undefined;
 	const frontmatter = parseFrontmatter(result.value);
 	if (frontmatter === undefined) return undefined;

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { HARNESS_PREAMBLE } from "../src/prompts.ts";
 import { preambleExtension } from "../src/preamble.ts";
 import { workspaceContextExtension } from "../src/context.ts";
+import { fifo, localWorkspace } from "./fixtures/local-workspace.ts";
 
 const section = (extension: ReturnType<typeof workspaceContextExtension>, key: string) =>
 	extension.sections?.find((candidate) => candidate.key === key);
@@ -84,6 +85,31 @@ describe("system prompt", () => {
 			expect(local).toContain("The local copy");
 			expect(local).toContain(`<location>${join(project, ".agents", "skills", "shadowed", "SKILL.md")}</location>`);
 		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
+	it("an AGENTS.md or a SKILL.md that is a FIFO is unreadable, and holds up no prompt", async () => {
+		const root = await mkdtemp(join(tmpdir(), "pdc-context-fifo-"));
+		const home = join(root, "home");
+		await mkdir(join(home, ".agents", "skills", "stuck"), { recursive: true });
+		await skill(home, "fine", "fine", "A skill that is a file");
+		const pipes = [fifo(join(home, "AGENTS.md")), fifo(join(home, ".agents", "skills", "stuck", "SKILL.md"))];
+		const workspace = localWorkspace(home);
+		const within = (rendering: unknown) =>
+			Promise.race([Promise.resolve(rendering).then((value) => ({ value }), (error: Error) => ({ error: error.message })), new Promise((resolve) => setTimeout(() => resolve("still reading"), 2_000))]);
+		try {
+			const extension = workspaceContextExtension({ home });
+			// Unreadable: the section a thread shows is kept (`fixed-prompt.ts`), as when the workspace does not answer.
+			expect(await within(section(extension, "global-agents")!.render({ env: workspace.env } as never, BACKGROUND_CONTEXT))).toEqual({
+				error: expect.stringMatching(/^\/.*\/home\/AGENTS\.md could not be read: /),
+			});
+			const skills = await within(section(extension, "global-skills")!.render({ env: workspace.env } as never, BACKGROUND_CONTEXT));
+			expect(skills).toEqual({ value: expect.stringContaining("<name>fine</name>") });
+			expect(JSON.stringify(skills)).not.toContain("stuck");
+		} finally {
+			for (const pipe of pipes) pipe.release();
+			workspace.close();
 			await rm(root, { recursive: true, force: true });
 		}
 	});

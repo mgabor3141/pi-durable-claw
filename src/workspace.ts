@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { Context } from "@earendil-works/chord/context";
+import type { FileSystem, Result } from "@earendil-works/pi-durable/env";
 import { HostKeyUnknownError, RemoteExecutionEnv, acceptHostKey, connectSsh, scanHostKey, type Connection, type SshTarget } from "@earendil-works/pi-env";
 
 /** The workspace's one user and its home, where the agent works: its files, AGENTS.md, skills, `~/.mcp.json`. */
@@ -66,4 +68,44 @@ export async function connectWorkspace(config: WorkspaceConfig, timeoutMs = 60_0
 /** The workspace as a pi-durable ExecutionEnv: the agent's files and bash, over SSH. */
 export function workspaceEnv(connection: Connection, cwd = "/home/agent"): RemoteExecutionEnv {
 	return new RemoteExecutionEnv({ connection, id: "pi-env:claw-workspace", cwd });
+}
+
+/** The largest workspace file the harness reads for itself: far more than a `~/.mcp.json`, an AGENTS.md or a SKILL.md
+ * needs, and little enough that reading it costs the harness nothing. */
+export const OWN_FILE_MAX_BYTES = 1024 * 1024;
+/** How long such a read may take: a megabyte over a slow SSH link, with room to spare. */
+export const OWN_FILE_TIMEOUT_MS = 10_000;
+
+/**
+ * The text of a workspace file the harness reads for itself (`~/.mcp.json`, AGENTS.md, a SKILL.md): an ordinary file of
+ * at most `OWN_FILE_MAX_BYTES`, read within `OWN_FILE_TIMEOUT_MS`, else a failure, as `readTextFile`'s are (`not_found`
+ * for none). The workspace is the agent's, so the path may name a FIFO nobody writes to, a device without end, or
+ * gigabytes; read whole, such a file would hold every thread's model request, or the harness's start. The file is
+ * opened once and its kind and size are those of the opened file: pi-env opens without waiting for a FIFO's writer,
+ * and refuses what is not a regular file (`invalid`).
+ */
+export async function readOwnFile(files: Pick<FileSystem, "openBinaryReader">, path: string, context: Context): Promise<Result<string, { code: string; message: string }>> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<Result<string, { code: string; message: string }>>((resolve) => {
+		timer = setTimeout(() => resolve({ ok: false, error: { code: "unknown", message: `not read within ${OWN_FILE_TIMEOUT_MS / 1000} s` } }), OWN_FILE_TIMEOUT_MS);
+	});
+	const read = async (): Promise<Result<string, { code: string; message: string }>> => {
+		const opened = await files.openBinaryReader(path, undefined, context);
+		if (!opened.ok) return opened;
+		try {
+			const info = await opened.value.info(context);
+			if (!info.ok) return info;
+			if (info.value.size > OWN_FILE_MAX_BYTES) return { ok: false, error: { code: "invalid", message: `larger than ${OWN_FILE_MAX_BYTES} bytes (${info.value.size})` } };
+			const bytes = await opened.value.read(0, info.value.size, context);
+			// `ignoreBOM`: the text as `readTextFile` gives it, a byte-order mark included.
+			return bytes.ok ? { ok: true, value: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.value) } : bytes;
+		} finally {
+			await opened.value.close(context);
+		}
+	};
+	try {
+		return await Promise.race([read(), late]);
+	} finally {
+		clearTimeout(timer);
+	}
 }

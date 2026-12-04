@@ -8,6 +8,8 @@
  * `toolExposure`, `description`, `enabled`.
  */
 
+import type { FileSystem } from "@earendil-works/pi-durable/env";
+import { readOwnFile } from "../workspace.ts";
 import type { McpOAuthConfig } from "./oauth.ts";
 
 /** How the model reaches a server's tools: from codemode scripts (found with `searchTools()`), or not at all. */
@@ -42,12 +44,12 @@ export interface McpConfigSource {
 
 type FileResult<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
 /** The part of the workspace's file API a source needs (`RemoteExecutionEnv`). */
-export interface WorkspaceFiles {
+export interface WorkspaceFiles extends Pick<FileSystem, "openBinaryReader"> {
 	fileInfo(path: string, context: never): Promise<FileResult<{ mtimeMs: number; size: number }>>;
-	readTextFile(path: string, context: never): Promise<FileResult<string>>;
 }
 
-/** The agent's file in the workspace, read over the workspace connection: no file is an empty configuration. */
+/** The agent's file in the workspace, read over the workspace connection (`readOwnFile`: an ordinary file of a sane
+ * size, read within a time limit): no file is an empty configuration. */
 export function workspaceSource(files: WorkspaceFiles, path: string, context: unknown): McpConfigSource {
 	return {
 		describe: path,
@@ -56,7 +58,7 @@ export function workspaceSource(files: WorkspaceFiles, path: string, context: un
 			return info.ok ? `${info.value.mtimeMs}:${info.value.size}` : undefined;
 		},
 		read: async () => {
-			const text = await files.readTextFile(path, context as never);
+			const text = await readOwnFile(files, path, context as never);
 			if (text.ok) return text.value;
 			if (text.error.code === "not_found") return undefined;
 			throw new Error(text.error.message);

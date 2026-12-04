@@ -3,7 +3,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { defineDoc, defineExtension, section, type ConversationRecord, type Extension, type Tx } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { loadSkills } from "./skills.ts";
-import { WORKSPACE_HOME as DEFAULT_HOME } from "./workspace.ts";
+import { WORKSPACE_HOME as DEFAULT_HOME, readOwnFile } from "./workspace.ts";
 import { LOCAL_PRECEDENCE, agentsSection, conversationTimeSection, cwdSection, skillsSection } from "./prompts.ts";
 import { setting } from "./env.ts";
 
@@ -118,7 +118,7 @@ export function workspaceContextExtension(options: WorkspaceContextOptions = {})
  * prompt of a thread that follows its files (`fixed-prompt.ts`).
  */
 async function readBody(env: ExecutionEnv, path: string, context: Context): Promise<string | undefined> {
-	const result = await env.readTextFile(path, context);
+	const result = await readOwnFile(env, path, context);
 	if (!result.ok) {
 		if (result.error.code === "not_found") return undefined;
 		throw new Error(`${path} could not be read: ${result.error.message}`);
