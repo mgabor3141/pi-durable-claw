@@ -91,6 +91,7 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				<a id="blob" download="made.txt">a file the page's script made</a>
 				<a id="data" download="data.txt" href="data:text/plain;base64,${Buffer.from("data bytes").toString("base64")}">a data: address</a>
 				<a id="huge" href="/huge.bin">a file over the limit</a>
+				<a id="page" href="/targets">a page</a>
 				<script>document.getElementById("blob").href = URL.createObjectURL(new Blob(["made by the page"], { type: "text/plain" }));</script>`;
 			if (request.url === "/downloads") return send(html("Downloads", page));
 			const file = (headers: Record<string, string>, body: Buffer | string) => {
@@ -362,6 +363,17 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			expect(await readFile(join(folder, "named.txt"), "utf8")).toBe("plain text for sid=s3cret\n");
 			expect(await readFile(join(folder, "made.txt"), "utf8")).toBe("made by the page");
 			expect(await readFile(join(folder, "data.txt"), "utf8")).toBe("data bytes");
+		});
+
+		it("a link to a page is followed as before, and back returns: only files are taken", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			const followed = await act(sessions, page.sessionId, [{ action: "click", selector: "#page" }], "dl7");
+			expect(followed).toMatchObject({ title: "Targets", url: site("/targets") });
+			expect(followed.downloads).toBeUndefined();
+			const back = await act(sessions, page.sessionId, [{ action: "back" }, { action: "fill", selector: "input[name=month]", text: "x" }], "dl7");
+			expect(back.title).toBe("Downloads");
+			expect(await readdir(home)).not.toContain("dl7");
 		});
 
 		it("a goto to a file saves it and leaves the page where it was", async () => {
