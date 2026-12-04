@@ -455,8 +455,13 @@ Point them at services the harness can reach; this repo does not run them. The
 reader accepts `POST /read` with `{"url":"..."}` and returns `markdown` and the final `url`.
 `web_fetch` accepts only `http` and `https`, refuses embedded credentials and private/internal addresses, and marks
 the result as untrusted data. The browser tools apply the same URL check to `browser_open` and `browser_act`'s
-`goto`, and wrap page text as untrusted data too. Backend calls are bounded in size and time. If a service is absent or
-the request fails, the tool returns the backend error instead of inventing a result.
+`goto`, and wrap page text as untrusted data too. The check reads the URL's text and resolves nothing: it refuses
+private addresses written as numbers, the deployment's own names, and a host name without a dot (a container's name)
+unless `BROWSER_LOCAL_HOSTS` allows it; it does not see a public name that answers with a private address, a redirect
+or a link a page follows in the agent's browser, or what `browser_act`'s `evaluate` does. It is no network boundary:
+where the reader or Browserless can reach what the agent should not, keep that out at the network. Backend calls are
+bounded in size and time. If a service is absent or the request fails, the tool returns the backend error instead of
+inventing a result.
 
 The browser is for interaction, not reading. `web_fetch` is the cheap, stateless path and should be the default;
 use the browser when a page needs clicks, typing, JavaScript, a screenshot, or a short interactive test. A

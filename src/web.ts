@@ -130,7 +130,8 @@ export function assertFetchableUrl(value: string, policy: FetchUrlPolicy = {}): 
 		throw new Error("URLs with embedded credentials are not allowed");
 	}
 
-	const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+	// A trailing dot names the same host ("localhost." is localhost).
+	const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
 	const internalNames = new Set([
 		"localhost",
 		"searxng",
@@ -150,7 +151,10 @@ export function assertFetchableUrl(value: string, policy: FetchUrlPolicy = {}): 
 		"gateway.docker.internal",
 	]);
 	const allowed = new Set((policy.allowHosts ?? []).map((name) => name.toLowerCase().replace(/^\[|\]$/g, "")));
-	if (!allowed.has(host) && (internalNames.has(host) || host.endsWith(".local") || host.endsWith(".internal"))) {
+	// A name of one label is no public host: it is a container's name on the deployment's network (Docker's DNS), or
+	// the resolver's search domain's. The list above names the usual ones; this covers those it cannot know.
+	const singleLabel = !host.includes(".") && isIP(host) === 0;
+	if (!allowed.has(host) && (internalNames.has(host) || singleLabel || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost"))) {
 		throw new Error(`refusing internal host: ${host}`);
 	}
 	if (!allowed.has(host) && isPrivateAddress(host)) {
@@ -169,7 +173,10 @@ function isPrivateAddress(host: string): boolean {
 			lower.startsWith("::ffff:") ||
 			lower.startsWith("fe80:") ||
 			lower.startsWith("fc") ||
-			lower.startsWith("fd")
+			lower.startsWith("fd") ||
+			// The rest of link-local (fe80::/10) and the old site-local range (fec0::/10).
+			/^fe[89a-f][0-9a-f]:/.test(lower) ||
+			embeddedIPv4IsPrivate(lower)
 		);
 	}
 	if (isIP(host) !== 4) return false;
@@ -186,6 +193,19 @@ function isPrivateAddress(host: string): boolean {
 		(a === 192 && b === 168) ||
 		(a === 100 && b >= 64 && b <= 127)
 	);
+}
+
+/** Whether an IPv6 address carries a private IPv4 address in one of the ways that reach it: IPv4-compatible
+ * (`::a.b.c.d`), NAT64 (`64:ff9b::/96`) or 6to4 (`2002::/16`). */
+function embeddedIPv4IsPrivate(host: string): boolean {
+	const [head = "", tail] = host.split("::");
+	const part = (text: string) => (text === "" ? [] : text.split(":").map((group) => Number.parseInt(group, 16)));
+	const groups = tail === undefined ? part(head) : [...part(head), ...Array(8 - part(head).length - part(tail).length).fill(0), ...part(tail)];
+	const ipv4 = (high: number, low: number) => `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+	if (groups.slice(0, 6).every((group) => group === 0)) return isPrivateAddress(ipv4(groups[6]!, groups[7]!));
+	if (groups[0] === 0x64 && groups[1] === 0xff9b && groups.slice(2, 6).every((group) => group === 0)) return isPrivateAddress(ipv4(groups[6]!, groups[7]!));
+	if (groups[0] === 0x2002) return isPrivateAddress(ipv4(groups[1]!, groups[2]!));
+	return false;
 }
 
 export async function searchWeb(

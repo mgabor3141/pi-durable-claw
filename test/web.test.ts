@@ -147,4 +147,30 @@ describe("tool registration", () => {
 			expect(() => assertFetchableUrl(url)).toThrow();
 		}
 	});
+
+	it("refuses a host of one label (a container's name) unless it is allowed, and every IPv6 spelling of a private address", () => {
+		const refused = (url: string, allowHosts?: string[]) => {
+			try {
+				assertFetchableUrl(url, allowHosts === undefined ? {} : { allowHosts });
+				return false;
+			} catch {
+				return true;
+			}
+		};
+		// Names Docker's DNS answers on the deployment's network that no list can know: `.env.example`'s memory, and others.
+		for (const url of ["http://hindsight:8888/v1/default/banks", "http://ntfy/", "http://ollama:11434/api/tags", "http://postgres:5432/", "http://localhost./", "http://workspace.:3000/", "http://app.localhost/"]) {
+			expect(refused(url), url).toBe(true);
+		}
+		// Site-local, the rest of link-local, and a private IPv4 address inside IPv6 (IPv4-compatible, NAT64, 6to4).
+		for (const url of ["http://[fec0::1]/", "http://[febf::1]/", "http://[::127.0.0.1]/", "http://[64:ff9b::7f00:1]/", "http://[64:ff9b::a9fe:a9fe]/", "http://[2002:7f00:1::]/", "http://[2002:c0a8:101::1]/"]) {
+			expect(refused(url), url).toBe(true);
+		}
+		// What the README tells people to use still works: the workspace's dev server with BROWSER_LOCAL_HOSTS=workspace.
+		expect(refused("http://workspace:3000/", ["workspace"])).toBe(false);
+		expect(refused("http://workspace./", ["workspace"])).toBe(false);
+		// Public hosts, and public IPv4 addresses inside IPv6, are not touched.
+		for (const url of ["https://example.com/", "https://example.com./", "http://[2606:4700::1111]/", "http://[64:ff9b::808:808]/", "http://[2002:808:808::]/", "http://93.184.215.14/"]) {
+			expect(refused(url), url).toBe(false);
+		}
+	});
 });
