@@ -391,7 +391,7 @@ export class BrowserBroker {
 			return browser;
 		} catch (error) {
 			await browser?.close().catch(() => undefined);
-			this.#lastError = message(error);
+			this.#lastError = this.#withoutToken(message(error));
 			this.#slotTaken = /\b429\b|too many requests/iu.test(this.#lastError);
 			// Another client holding the only slot will not let go soon: wait longer.
 			const delay = (this.#slotTaken ? 4 : 1) * Math.min(30_000, 1_000 * 2 ** this.#attempt) * (0.5 + Math.random() / 2);
@@ -404,6 +404,16 @@ export class BrowserBroker {
 			});
 			throw new BrokerError(`could not connect to the browser: ${this.#lastError}`, this.#retryAt);
 		}
+	}
+
+	/** `text` with Browserless's token (the endpoint's `token`) taken out, in each way a URL writes it: Playwright quotes
+	 * an http(s):// endpoint whole when it cannot connect, and the error reaches the model and the log. */
+	#withoutToken(text: string): string {
+		const token = new URL(this.#endpoint).searchParams.get("token");
+		if (token === null || token === "") return text;
+		let result = text;
+		for (const form of new Set([token, encodeURIComponent(token), new URLSearchParams({ token }).toString().slice("token=".length)])) result = result.split(form).join("[Browserless token]");
+		return result;
 	}
 
 	#onDisconnected(generation: number): void {
