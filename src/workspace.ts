@@ -89,7 +89,7 @@ export const PROMPT_FILE_TIMEOUT_MS = 30_000;
  * gigabytes; read whole, such a file would hold every thread's model request, or the harness's start. The file is
  * opened once and its kind and size are those of the opened file: pi-env opens without waiting for a FIFO's writer,
  * and refuses what is not a regular file (`invalid`). A read past its limit goes on until the daemon answers; while
- * it does, a read of the same path fails at once (`overdueReads`).
+ * it does, a read of the same path through the same `files` fails at once (`overdueReads`).
  */
 export async function readOwnFile(files: Pick<FileSystem, "openBinaryReader">, path: string, context: Context, timeoutMs = OWN_FILE_TIMEOUT_MS): Promise<Result<string, { code: string; message: string }>> {
 	const notRead = { ok: false, error: { code: "unknown", message: ownFileNotRead(timeoutMs / 1000) } } as const;
@@ -127,9 +127,12 @@ export async function readOwnFile(files: Pick<FileSystem, "openBinaryReader">, p
 	}
 }
 
-/** By workspace, the paths whose read outlived its limit and has not ended (a hung network mount under the file): the
- * harness checks `~/.mcp.json` before every model request, and each check would otherwise leave one more request
- * stuck in the daemon, and one more open file, until the connection restarts. */
+/** By the object read through (`files`), the paths whose read outlived its limit and has not ended (a hung network mount
+ * under the file): the harness checks `~/.mcp.json` before every model request, and each check would otherwise leave
+ * one more request stuck in the daemon, and one more open file, until the connection restarts. `~/.mcp.json` is read
+ * through one object for the harness's life (`host.ts`), so this holds there. AGENTS.md and a SKILL.md are read through
+ * the `env` pi-durable builds anew for each request, so a read of them is never refused here; that is right for them:
+ * they are read once for a prompt, and refused there the thread would run without the user's rules. */
 const overdueReads = new WeakMap<object, Set<string>>();
 
 /** The most `read` or `summarize` takes of a file whose size is unknown (0, as for a file in /proc or /sys, which may
