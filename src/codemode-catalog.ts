@@ -93,10 +93,11 @@ const PLAIN = new Set(["string", "number", "boolean", "null", "object", "unknown
  * constants, down to `depth` levels below the top. Limits and descriptions stay in `describeTool()`. Local `$ref`s
  * resolve against `root`, by pointer (`#/$defs/Node`) or by `$id` (pi-schema's `recursive()`). A tree's node is shown
  * again in its children, a level down each time; a schema met again inside itself at the same level (a list of itself,
- * a union with itself) would never end, and is `unknown`.
+ * a union with itself) would never end, and is `unknown`. Past VISITS schemas, what is left is `unknown` too.
  */
-export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, inside: readonly (readonly [unknown, number])[] = []): string {
+export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, inside: readonly (readonly [unknown, number])[] = [], visits = { left: VISITS }): string {
 	if (schema === undefined) return "string";
+	if (--visits.left < 0) return "unknown";
 	let node = schema;
 	for (const seen = new Set<unknown>(); typeof node === "object" && node !== null && typeof (node as { $ref?: unknown }).$ref === "string" && !seen.has(node); ) {
 		seen.add(node);
@@ -105,7 +106,7 @@ export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, insi
 	}
 	if (typeof node !== "object" || node === null || inside.some(([above, level]) => above === node && level === depth)) return "unknown";
 	const at = node as Record<string, unknown>;
-	const down = (child: unknown, levels: number) => shapeOf(child, root, levels, [...inside, [node, depth]]);
+	const down = (child: unknown, levels: number) => shapeOf(child, root, levels, [...inside, [node, depth]], visits);
 	const variants = at.anyOf ?? at.oneOf;
 	if (Array.isArray(variants) && variants.length > 0) return union(variants.map((variant) => down(variant, depth)));
 	if (at.const !== undefined) return JSON.stringify(at.const);
@@ -133,14 +134,31 @@ export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, insi
  * reports (160 at one level down) fit; `mcp`'s five answers (245) and a T3 project (1,441) do not. */
 const SHAPE_MAX = 160;
 
-/** A tool's shape on its line: as many levels down as fit in SHAPE_MAX, then the top-level field names; a shape whose
- * names do not fit either is `{ … }`, and its declaration has the rest. */
+/** How many schemas one shape visits at most; past that, the rest is `unknown`. Unions that refer to each other are
+ * visited again on every path: ten of them took 8.7 seconds, and the prompt waits for it. */
+const VISITS = 3_000;
+
+/** A shape that cannot be shown on a line: too long even cut, or one this cannot draw. */
+const UNSHOWN = "describeTool shows its type";
+
+/**
+ * A tool's shape on its line: as many levels down as fit in SHAPE_MAX, then the top-level field names; then objects as
+ * `{ … }`, whose declaration has the rest (its fields, or for a list or a union its type). A shape still too long (an
+ * enum of hundreds of values), or one that throws (nested past the stack), is UNSHOWN: that tool's line loses its
+ * shape, and the section keeps every line.
+ */
 export function shownShape(schema: unknown): string {
-	for (const depth of [2, 1, 0]) {
-		const shape = shapeOf(schema, schema, depth);
-		if (shape.length <= SHAPE_MAX) return shape;
+	try {
+		for (const depth of [2, 1, 0]) {
+			const shape = shapeOf(schema, schema, depth);
+			if (shape.length <= SHAPE_MAX) return shape;
+		}
+		const outline = shapeOf(schema, schema, -1);
+		if (outline.length <= SHAPE_MAX) return `${outline}: describeTool shows its ${outline === "{ … }" ? "fields" : "type"}`;
+	} catch {
+		// UNSHOWN below.
 	}
-	return `${shapeOf(schema, schema, -1)}: describeTool shows its fields`;
+	return UNSHOWN;
 }
 
 /** A union of shapes, each member once: `string | null` and `null` make `string | null`. */
@@ -189,11 +207,18 @@ function lines(tools: readonly ToolRegistration[]): string {
 	return tools
 		.map((tool) => {
 			const id = toCodemodeIdentifier(tool.name);
-			// The same value is told by its whole shape, which two long ones cut to `{ … }` need not share.
-			const whole = shapeOf(tool.structuredOutputSchema);
+			// The same value is told by its whole shape, which two long ones cut to `{ … }` need not share. One that cannot
+			// be drawn is the same as none.
+			const whole = (() => {
+				try {
+					return shapeOf(tool.structuredOutputSchema);
+				} catch {
+					return undefined;
+				}
+			})();
 			const shape = shownShape(tool.structuredOutputSchema);
-			const same = first.has(whole) ? `same as ${first.get(whole)}` : undefined;
-			if (same === undefined) first.set(whole, id);
+			const same = whole !== undefined && first.has(whole) ? `same as ${first.get(whole)}` : undefined;
+			if (same === undefined && whole !== undefined) first.set(whole, id);
 			return `- ${id === tool.name ? id : `${id} (${tool.name})`}: ${summaryOf(tool.description)} → ${same !== undefined && same.length < shape.length ? same : shape}`;
 		})
 		.join("\n");

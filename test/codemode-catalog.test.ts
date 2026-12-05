@@ -160,7 +160,31 @@ describe("shownShape", () => {
 	it("is { … } when even the top-level names do not fit, and points to the declaration", () => {
 		expect(shownShape(object(fields("aLongFieldName", 15)))).toBe("{ … }: describeTool shows its fields");
 		expect(shownShape({ anyOf: [object(fields("aLongFieldName", 15)), object(fields("anotherLongName", 15))] })).toBe("{ … }: describeTool shows its fields");
-		expect(shownShape({ type: "array", items: object(fields("aLongFieldName", 15)) })).toBe("{ … }[]: describeTool shows its fields");
+		// A list is not an object: its declaration shows its type, and a union's too.
+		expect(shownShape({ type: "array", items: object(fields("aLongFieldName", 15)) })).toBe("{ … }[]: describeTool shows its type");
+		expect(shownShape({ anyOf: [object(fields("aLongFieldName", 15)), string] })).toBe("{ … } | string: describeTool shows its type");
+	});
+
+	it("caps a shape that is not an object too, without saying it has fields", () => {
+		expect(shownShape({ enum: Array.from({ length: 500 }, (_, index) => `value-${index}`) })).toBe("describeTool shows its type");
+		expect(shownShape({ const: "x".repeat(300) })).toBe("describeTool shows its type");
+		expect(shownShape({ type: "array", prefixItems: Array.from({ length: 100 }, () => ({ type: "number" })), items: false })).toBe("describeTool shows its type");
+	});
+
+	it("draws a runaway schema in bounded time, and one it cannot draw loses its own shape, not the section", { timeout: 20_000 }, () => {
+		// Ten unions, each of all the others: 8.7 seconds before the visits were counted.
+		const defs = Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`T${index}`, { anyOf: Array.from({ length: 10 }, (_, other) => other).filter((other) => other !== index).map((other) => ({ $ref: `#/$defs/T${other}` })) }]));
+		const started = performance.now();
+		expect(shownShape({ $ref: "#/$defs/T0", $defs: defs })).toBe("unknown");
+		expect(performance.now() - started).toBeLessThan(2_000);
+		// Lists nested 20,000 deep overflowed the stack.
+		let deep: unknown = string;
+		for (let index = 0; index < 20_000; index++) deep = { type: "array", items: deep };
+		expect(shownShape(deep)).toBe("describeTool shows its type");
+		const broken = { type: "object", get properties(): never { throw new Error("a schema that cannot be read") } };
+		const extensions = [defineExtension({ name: "odd", tools: [tool("good", "Good."), tool("deep", "Deep.", { structuredOutputSchema: deep as object }), tool("broken", "Broken.", { structuredOutputSchema: broken }), tool("after", "After.")] })];
+		const section = catalogSection(extensions.flatMap((extension) => extension.tools ?? []), extensions)!;
+		expect(section).toContain("- good: Good. → string\n- deep: Deep. → describeTool shows its type\n- broken: Broken. → describeTool shows its type\n- after: After. → string");
 	});
 
 	it("leaves the line of a tool whose cut shape matches another's its own: same as compares whole shapes", () => {
