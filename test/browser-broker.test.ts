@@ -173,7 +173,7 @@ describe("web_fetch's browser fallback", () => {
 		const out = await fetchWithFallback("http://reader:8000", "https://www.zillow.com/x", {
 			fetchPage: async (url) => ({ ok: true, outcome: "ok", url, domain: "zillow.com", finalUrl: "https://www.zillow.com/x/", status: 200, title: "Z", html: "<p>homes</p>", text: "  homes  ", ms: 5 }),
 		}, { fetch: reader(502, { detail: "upstream returned 403" }) });
-		expect(out).toEqual({ url: "https://www.zillow.com/x", finalUrl: "https://www.zillow.com/x/", markdown: "homes" });
+		expect(out).toEqual({ url: "https://www.zillow.com/x", finalUrl: "https://www.zillow.com/x/", markdown: "homes", status: 200 });
 	});
 
 	it("says why neither could read it", async () => {
