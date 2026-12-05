@@ -35,13 +35,16 @@ export interface AttachedFile {
 /** The files at these workspace paths, read through the environment, after their sizes are checked against the limits. */
 export async function readAttachments(workspace: WorkspaceFiles, paths: readonly string[]): Promise<AttachedFile[]> {
 	const { env, context } = workspace;
-	const found: { path: string; size: number }[] = [];
+	const found: { path: string; name: string; size: number }[] = [];
 	for (const given of paths) {
-		const path = value(await env.absolutePath(given, context), given);
-		const info = value(await env.fileInfo(path, context), given);
+		const named = value(await env.absolutePath(given, context), given);
+		// A link is attached as the file it names, under its own name: the environments look at the link itself.
+		let info = value(await env.fileInfo(named, context), given);
+		const path = info.kind === "symlink" ? value(await env.canonicalPath(named, context), given) : named;
+		if (path !== named) info = value(await env.fileInfo(path, context), given);
 		if (info.kind !== "file") throw new Error(browserAttachNotAFile(given));
 		if (info.size > MAX_ATTACH_FILE_BYTES) throw new Error(browserAttachTooLarge(given, info.size, MAX_ATTACH_FILE_BYTES));
-		found.push({ path, size: info.size });
+		found.push({ path, name: named.slice(named.lastIndexOf("/") + 1), size: info.size });
 	}
 	const total = found.reduce((sum, file) => sum + file.size, 0);
 	if (total > MAX_ATTACH_BYTES) throw new Error(browserAttachTooMuch(total, MAX_ATTACH_BYTES));
@@ -50,7 +53,7 @@ export async function readAttachments(workspace: WorkspaceFiles, paths: readonly
 		const bytes = value(await env.readBinaryFile(file.path, context), paths[index]!);
 		// Read whole after the check: a file that grew in between is still held to the limit.
 		if (bytes.length > MAX_ATTACH_FILE_BYTES) throw new Error(browserAttachTooLarge(paths[index]!, bytes.length, MAX_ATTACH_FILE_BYTES));
-		files.push({ name: file.path.slice(file.path.lastIndexOf("/") + 1), mimeType: "", buffer: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) });
+		files.push({ name: file.name, mimeType: "", buffer: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) });
 	}
 	const read = files.reduce((sum, file) => sum + file.buffer.length, 0);
 	if (read > MAX_ATTACH_BYTES) throw new Error(browserAttachTooMuch(read, MAX_ATTACH_BYTES));

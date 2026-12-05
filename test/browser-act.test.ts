@@ -2,7 +2,7 @@
 // the view's screenshot shows it, typing into what has focus, and files from the workspace given to a page
 // (src/browser-files.ts). The size rule runs everywhere; the rest needs a Chromium (`CHROMIUM`, see
 // fixtures/chromium.ts).
-import { mkdtemp, readdir, readFile, rm, truncate, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -347,6 +347,14 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			// A relative path is in the workspace's working directory, as read's; an absolute one is anywhere in it.
 			await sessions.act(THREAD, page.sessionId, [{ action: "attach", selector: "#file", files: ["all-bytes.bin", join(home, "notes.txt")] }], undefined, workspace);
 			expect(await logOf(sessions, page.sessionId)).toBe(`${line("all-bytes.bin", "application/octet-stream", bytes)}\n${line("notes.txt", "text/plain", Buffer.from("Some notes\n"))}\n`);
+		});
+
+		it("a link to a file is attached as that file, under the link's name", async () => {
+			await symlink(join(home, "notes.txt"), join(home, "link.txt"));
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/upload") });
+			await sessions.act(THREAD, page.sessionId, [{ action: "attach", selector: "#file", files: ["link.txt"] }], undefined, workspace);
+			expect(await logOf(sessions, page.sessionId)).toBe(`${line("link.txt", "text/plain", Buffer.from("Some notes\n"))}\n`);
 		});
 
 		it("to a hidden file input through its label", async () => {
