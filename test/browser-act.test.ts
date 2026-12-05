@@ -182,6 +182,7 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			if (request.url === "/upload") {
 				return send(html("Upload", `<form><input type="file" id="file" multiple><label for="hidden" id="label">Pick</label><input type="file" id="hidden" style="display:none"><button type="button" id="choose" style="position:absolute;left:500px;top:100px;width:100px;height:40px" onclick="document.getElementById('hidden').click()">Choose</button><button type="button" id="nothing">Nothing</button></form>${shown}`));
 			}
+			if (request.url === "/upload-big") return send(html("Upload", `<input type="file" id="file" multiple><pre id="log"></pre><script>document.getElementById("file").addEventListener("change", (event) => { document.getElementById("log").textContent = [...event.target.files].map((file) => file.name + " " + file.size).join("\\n"); });</script>`));
 			if (request.url === "/targets") return send(html("Targets", `<div style="height:4000px"></div>${target("near", 300, 200)}${target("far", 600, 2500)}<input id="name" style="position:absolute;left:100px;top:400px;width:200px;height:30px">${log}`));
 			response.writeHead(404);
 			response.end();
@@ -368,6 +369,17 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			);
 			await expect(sessions.act(THREAD, page.sessionId, [{ action: "attach", files: ["notes.txt"] }], undefined, workspace)).rejects.toThrow(browserAttachTarget);
 		});
+
+		it("files at the limits, 20 MB and 5 MB, arrive within the default time", async () => {
+			await writeFile(join(home, "twenty.bin"), "");
+			await truncate(join(home, "twenty.bin"), 20 * 1024 * 1024);
+			await writeFile(join(home, "five.bin"), "");
+			await truncate(join(home, "five.bin"), 5 * 1024 * 1024);
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/upload-big") });
+			const result = await sessions.act(THREAD, page.sessionId, [{ action: "attach", selector: "#file", files: ["twenty.bin", "five.bin"] }], undefined, workspace);
+			expect(result.text).toContain(`twenty.bin ${String(20 * 1024 * 1024)}\nfive.bin ${String(5 * 1024 * 1024)}`);
+		}, 90_000);
 
 		it("a file over the limit, files over it together, or a file that is not there, are refused before anything is clicked", async () => {
 			await writeFile(join(home, "big.bin"), "");

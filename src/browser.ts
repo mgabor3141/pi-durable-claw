@@ -58,6 +58,8 @@ const LOCAL_HOSTS = settingList(process.env, "BROWSER_LOCAL_HOSTS");
 
 const NAVIGATION_TIMEOUT_MS = 45_000;
 const ACTION_TIMEOUT_MS = 15_000;
+/** What an attach waits, beyond an action's time, for each megabyte it gives the page. */
+const ATTACH_MS_PER_MB = 1_000;
 // The bridge gives an agent's open 60 s and closes the tab itself when that runs out. This waits longer, so a tab is
 // never given up here while the bridge is still opening it (it would stay in the panel with nobody holding it).
 const SHARED_OPEN_TIMEOUT_MS = 70_000;
@@ -638,8 +640,10 @@ export class BrowserSessions {
 		const point = action.x !== undefined && action.y !== undefined ? { x: action.x, y: action.y } : undefined;
 		if ((action.selector === undefined) === (point === undefined) || (point === undefined && (action.x !== undefined || action.y !== undefined))) throw new Error(browserAttachTarget);
 		if (workspace === undefined) throw new Error(browserNoWorkspace);
-		const timeout = action.timeoutMs ?? ACTION_TIMEOUT_MS;
 		const files = await readAttachments(workspace, action.files);
+		// The page gets the files as base64 in one message, and that takes time: 20 MB took 11.5 s on a browser beside the
+		// harness. The default grows with them, a second a megabyte.
+		const timeout = action.timeoutMs ?? ACTION_TIMEOUT_MS + Math.ceil(files.reduce((sum, file) => sum + file.buffer.length, 0) / (1024 * 1024)) * ATTACH_MS_PER_MB;
 		if (action.selector !== undefined) {
 			const element = await page.waitForSelector(action.selector, { state: "attached", timeout });
 			try {
