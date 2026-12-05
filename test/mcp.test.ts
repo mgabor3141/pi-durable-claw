@@ -299,6 +299,43 @@ describe("the MCP manager", () => {
 		}
 	}, 30_000);
 
+	it("a credential a connected server repeats in a later error is scrubbed from the \"MCP client error\" log line", async () => {
+		const SECRET = "docs-key-0123456789abcdef";
+		// A server that connects, but refuses its GET stream with what it was sent; the client reports that through onError.
+		const server = createServer((request, response) => {
+			let text = "";
+			request.on("data", (chunk) => (text += chunk));
+			request.on("end", () => {
+				if (request.method === "GET") return void response.writeHead(403, { "content-type": "text/plain" }).end(`stream refused for ${String(request.headers.authorization)}`);
+				const message = JSON.parse(text) as { id?: number; method: string };
+				if (message.id === undefined) return void response.writeHead(202).end();
+				const result = message.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "test", version: "1" } } : { tools: [] };
+				response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+			});
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const directory = await mkdtemp(join(tmpdir(), "pdc-mcp-onerror-"));
+		tempDirs.push(directory);
+		const secrets = new SecretStore(join(directory, "secrets.json"));
+		await secrets.save("DOCS_TOKEN", SECRET);
+		const config = join(directory, "mcp.json");
+		await writeFile(config, JSON.stringify({ mcpServers: { docs: { type: "http", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: { Authorization: "Bearer ${DOCS_TOKEN}" } } } }));
+		const logged: string[] = [];
+		const log = { info: (message: string, fields?: unknown) => void logged.push(JSON.stringify({ message, fields })), warn: (message: string, fields?: unknown) => void logged.push(JSON.stringify({ message, fields })) };
+		const manager = new McpManager({ source: fileSource(config), secrets, connectTimeoutMs: 5_000, retryDelaysMs: [60_000], logger: log, wrapTool: (tool) => withSecrets(tool, secrets, log as never) });
+		try {
+			await manager.load();
+			manager.attach(createRegistry());
+			await manager.start();
+			for (let waited = 0; waited < 5_000 && !logged.some((line) => line.includes("MCP client error")); waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(logged.find((line) => line.includes("MCP client error"))).toContain("stream refused for Bearer ${DOCS_TOKEN}");
+			expect(logged.filter((line) => line.includes(SECRET))).toEqual([]);
+		} finally {
+			await manager.close();
+			await new Promise((resolve) => (server.closeAllConnections(), server.close(resolve)));
+		}
+	}, 30_000);
+
 	it("connects an HTTP-style server over an in-memory transport and registers tools only scripts call", async () => {
 		const path = await tempConfig({
 			mcpServers: {

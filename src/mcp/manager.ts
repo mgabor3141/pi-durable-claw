@@ -520,7 +520,7 @@ export class McpManager {
 					requestTimeoutMs: config.timeout ?? 60_000,
 				});
 				client.onError((error) => {
-					this.options.logger?.warn("MCP client error", { server, error: error.message });
+					this.options.logger?.warn("MCP client error", { server, error: this.said(error) });
 				});
 				client.onClose(() => {
 					if (state.client !== client || state.dropped === true) return;
