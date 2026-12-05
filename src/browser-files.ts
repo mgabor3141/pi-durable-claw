@@ -347,6 +347,13 @@ export class DownloadCatcher {
 		return catcher;
 	}
 
+	/** Whether a download begins, after `count` had, within `ms`. */
+	async begun(count: number, ms: number): Promise<boolean> {
+		const until = Date.now() + ms;
+		while (this.started <= count && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
+		return this.started > count;
+	}
+
 	/** Wait for the downloads under way (until the deadline), stop pausing responses, and say what was saved. */
 	async finish(): Promise<DownloadOutcome[]> {
 		while (this.#work.size > 0 && Date.now() < this.#deadline) {

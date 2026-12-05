@@ -71,6 +71,8 @@ const MAX_SCREENSHOT_BYTES = 4_000_000;
 const MAX_EVALUATE_CHARS = 20_000;
 /** What of a call's time its downloads leave for the page's last read and the answer. */
 const DOWNLOAD_MARGIN_MS = 8_000;
+/** How long a goto that became the browser's own download waits for the download to reach the catcher. */
+const DOWNLOAD_EVENT_MS = 2_000;
 /** How long a bot wall's interstitial (Cloudflare's "Just a moment") gets to let the browser through by itself. */
 const INTERSTITIAL_MS = 8_000;
 /** How many pages that went away are remembered, so a call on one can say what happened to it. */
@@ -376,6 +378,9 @@ export class BrowserSessions {
 						// A navigation that turned into a download never arrives: a goto fails with the browser's "aborted",
 						// and a click may wait for it until it times out. The download is what the action did.
 						if (catcher !== undefined && catcher.started > before) continue;
+						// A goto to a file the browser downloads itself (a CSV, a PDF) is ended by Playwright before the download's
+						// event arrives here.
+						if (catcher !== undefined && /Download is starting/u.test(String(error)) && (await catcher.begun(before, DOWNLOAD_EVENT_MS))) continue;
 						// An action's own timeout is a normal page result, and the page stays as it is.
 						const saved = await downloads();
 						throw new Error(`action ${index + 1} (${action.action}) failed: ${error instanceof Error ? error.message : String(error)}${saved.length === 0 ? "" : ` ${browserDownloadsBefore(saved)}`}`);

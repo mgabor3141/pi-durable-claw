@@ -114,6 +114,9 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				response.write(Buffer.alloc(1024));
 				return;
 			}
+			// Types the browser downloads itself, without being told to.
+			if (request.url === "/data.csv") return file({ "content-type": "text/csv" }, "a,b\n1,2\n");
+			if (request.url === "/doc.pdf") return file({ "content-type": "application/pdf" }, "%PDF-1.4\n%%EOF\n");
 			if (request.url === "/stall") {
 				// Its headers and a kilobyte, then nothing, until the browser lets go.
 				response.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="stall.bin"' });
@@ -389,6 +392,17 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			const result = await act(sessions, page.sessionId, [{ action: "goto", url: site("/attachment") }], "dl3");
 			expect(result.downloads).toEqual([expect.objectContaining({ name: "authorized_keys", path: join(home, "dl3", "authorized_keys") })]);
 			expect(result.url).toBe(site("/downloads"));
+		});
+
+		it("a goto to a file the browser downloads itself, a CSV or a PDF, saves it and leaves the page where it was", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			const csv = await act(sessions, page.sessionId, [{ action: "goto", url: site("/data.csv") }], "dl9");
+			expect(csv.downloads).toEqual([{ url: site("/data.csv"), name: "data.csv", path: join(home, "dl9", "data.csv"), bytes: 8, type: "text/csv" }]);
+			expect(csv.url).toBe(site("/downloads"));
+			const pdf = await act(sessions, page.sessionId, [{ action: "goto", url: site("/doc.pdf") }], "dl9");
+			expect(pdf.downloads).toEqual([{ url: site("/doc.pdf"), name: "doc.pdf", path: join(home, "dl9", "doc.pdf"), bytes: 15, type: "application/pdf" }]);
+			expect(await readFile(join(home, "dl9", "data.csv"), "utf8")).toBe("a,b\n1,2\n");
 		});
 
 		it("a file over the limit is refused from its header, and nothing is kept", async () => {
