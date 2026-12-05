@@ -92,6 +92,7 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				<a id="data" download="data.txt" href="data:text/plain;base64,${Buffer.from("data bytes").toString("base64")}">a data: address</a>
 				<a id="huge" href="/huge.bin">a file over the limit</a>
 				<a id="page" href="/targets">a page</a>
+				<a id="stall" href="/stall">a file whose server stops sending</a>
 				<script>document.getElementById("blob").href = URL.createObjectURL(new Blob(["made by the page"], { type: "text/plain" }));</script>`;
 			if (request.url === "/downloads") return send(html("Downloads", page));
 			const file = (headers: Record<string, string>, body: Buffer | string) => {
@@ -111,6 +112,12 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				// Says it is 101 MB, and is never sent: the limit is known from the header.
 				response.writeHead(200, { "content-type": "application/zip", "content-length": String(101 * 1024 * 1024) });
 				response.write(Buffer.alloc(1024));
+				return;
+			}
+			if (request.url === "/stall") {
+				// Its headers and a kilobyte, then nothing, until the browser lets go.
+				response.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="stall.bin"' });
+				response.write(Buffer.alloc(1024, 1));
 				return;
 			}
 			if (request.url === "/upload") {
@@ -403,6 +410,20 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			expect(result.url).toBe(site("/downloads"));
 			const next = await act(sessions, page.sessionId, [{ action: "goto", url: site("/targets") }], "dl6");
 			expect(next.title).toBe("Targets");
+		});
+
+		it("a file whose server stops sending is given up at the call's deadline, and the page answers the next call", async () => {
+			// The downloads' deadline is 8 s before the call's limit: here 4 s into the call.
+			const sessions = new BrowserSessions(() => bridge, { toolTimeoutMs: 12_000 });
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			const started = Date.now();
+			const result = await act(sessions, page.sessionId, [{ action: "click", selector: "#stall" }], "dl8");
+			expect(Date.now() - started).toBeLessThan(10_000);
+			expect(result.downloads).toEqual([{ url: site("/stall"), name: "stall.bin", type: "application/octet-stream", error: BROWSER_DOWNLOAD_ERRORS.late }]);
+			expect(result.title).toBe("Downloads");
+			expect(await readdir(join(home, "dl8"))).toEqual([]);
+			expect((await sessions.read(THREAD, page.sessionId)).title).toBe("Downloads");
+			expect((await act(sessions, page.sessionId, [{ action: "click", selector: "#page" }], "dl8")).title).toBe("Targets");
 		});
 
 		it("between calls nothing is paused: a page loads, and a download is the browser's own, as when the user clicks", async () => {

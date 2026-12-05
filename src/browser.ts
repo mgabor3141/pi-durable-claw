@@ -381,11 +381,13 @@ export class BrowserSessions {
 						throw new Error(`action ${index + 1} (${action.action}) failed: ${error instanceof Error ? error.message : String(error)}${saved.length === 0 ? "" : ` ${browserDownloadsBefore(saved)}`}`);
 					}
 				}
+				// The downloads end before the page is read: a navigation whose response is still being taken is pending, and a
+				// read would wait for it.
+				const saved = await downloads();
 				const limit = snapshotLimit(maxChars);
 				// Where the actions went to another address, the page may first show a bot wall's interstitial.
 				const went = actions.some((action) => action.action === "goto" || action.action === "back" || action.action === "forward" || action.action === "reload");
 				const read = went ? await this.arrive(session, limit) : await this.reader(session.page, limit, { activity: session.activity });
-				const saved = await downloads();
 				const snapshot = this.snapshotOf(session, read, limit, false, saved);
 				return evaluated.length === 0 ? snapshot : { ...snapshot, evaluated: clip(evaluated.join("\n\n"), MAX_EVALUATE_CHARS).text };
 			} finally {

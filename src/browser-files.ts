@@ -219,8 +219,7 @@ export class DownloadFolder {
 			let bytes = 0;
 			let first = true;
 			for (;;) {
-				if (Date.now() > deadline) throw new DownloadFailure(BROWSER_DOWNLOAD_ERRORS.late);
-				const piece = await pieces();
+				const piece = await beforeDeadline(pieces(), deadline);
 				if (piece === undefined) break;
 				bytes += piece.length;
 				if (bytes > MAX_DOWNLOAD_BYTES) throw new DownloadFailure(BROWSER_DOWNLOAD_ERRORS.tooLarge(bytes, MAX_DOWNLOAD_BYTES, true));
@@ -266,6 +265,27 @@ export class DownloadFolder {
 		}
 		throw new DownloadFailure(BROWSER_DOWNLOAD_ERRORS.crowded(folder, name));
 	}
+}
+
+/**
+ * The next piece, or the "late" failure at the deadline. A read waits for a megabyte or the end, so a server that sends
+ * its headers and then nothing would hold it for ever, and with it the paused response and the page's navigation.
+ */
+function beforeDeadline<T>(piece: Promise<T>, deadline: number): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		const timer = setTimeout(() => reject(new DownloadFailure(BROWSER_DOWNLOAD_ERRORS.late)), Math.max(0, deadline - Date.now()));
+		timer.unref();
+		piece.then(
+			(value) => {
+				clearTimeout(timer);
+				resolve(value);
+			},
+			(error: unknown) => {
+				clearTimeout(timer);
+				reject(error);
+			},
+		);
+	});
 }
 
 /** An environment's answer, or its failure as an error. */
