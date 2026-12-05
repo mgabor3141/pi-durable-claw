@@ -74,8 +74,13 @@ export function workspaceEnv(connection: Connection, cwd = "/home/agent"): Remot
 /** The largest workspace file the harness reads for itself: far more than a `~/.mcp.json`, an AGENTS.md or a SKILL.md
  * needs, and little enough that reading it costs the harness nothing. */
 export const OWN_FILE_MAX_BYTES = 1024 * 1024;
-/** How long such a read may take: a megabyte over a slow SSH link, with room to spare. */
+/** How long such a read may take: a megabyte over a slow SSH link, with room to spare. For `~/.mcp.json`, read before
+ * every model request. */
 export const OWN_FILE_TIMEOUT_MS = 10_000;
+/** For AGENTS.md and a SKILL.md: as long as pi-env waits for a silent workspace (`SILENCE_LIMIT_MS`) before it drops
+ * the connection. A thread whose prompt is rendered without them goes on without the user's rules, so a slow workspace
+ * is waited for, as it was before reads had a limit. */
+export const PROMPT_FILE_TIMEOUT_MS = 30_000;
 
 /**
  * The text of a workspace file the harness reads for itself (`~/.mcp.json`, AGENTS.md, a SKILL.md): an ordinary file of
@@ -85,10 +90,10 @@ export const OWN_FILE_TIMEOUT_MS = 10_000;
  * opened once and its kind and size are those of the opened file: pi-env opens without waiting for a FIFO's writer,
  * and refuses what is not a regular file (`invalid`).
  */
-export async function readOwnFile(files: Pick<FileSystem, "openBinaryReader">, path: string, context: Context): Promise<Result<string, { code: string; message: string }>> {
+export async function readOwnFile(files: Pick<FileSystem, "openBinaryReader">, path: string, context: Context, timeoutMs = OWN_FILE_TIMEOUT_MS): Promise<Result<string, { code: string; message: string }>> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const late = new Promise<Result<string, { code: string; message: string }>>((resolve) => {
-		timer = setTimeout(() => resolve({ ok: false, error: { code: "unknown", message: `not read within ${OWN_FILE_TIMEOUT_MS / 1000} s` } }), OWN_FILE_TIMEOUT_MS);
+		timer = setTimeout(() => resolve({ ok: false, error: { code: "unknown", message: `not read within ${timeoutMs / 1000} s` } }), timeoutMs);
 	});
 	const read = async (): Promise<Result<string, { code: string; message: string }>> => {
 		const opened = await files.openBinaryReader(path, undefined, context);

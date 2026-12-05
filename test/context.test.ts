@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { HARNESS_PREAMBLE } from "../src/prompts.ts";
 import { preambleExtension } from "../src/preamble.ts";
 import { workspaceContextExtension } from "../src/context.ts";
@@ -111,6 +111,36 @@ describe("system prompt", () => {
 			for (const pipe of pipes) pipe.release();
 			workspace.close();
 			await rm(root, { recursive: true, force: true });
+		}
+	});
+
+	it("an AGENTS.md or a SKILL.md the workspace is slow to give is waited for as long as pi-env waits, 30 s", async () => {
+		vi.useFakeTimers();
+		try {
+			// A workspace that answers each open after 20 s: slow, not silent (pi-env drops a connection silent for 30 s).
+			const text = new Map([
+				["/home/agent/AGENTS.md", "Be brief."],
+				["/home/agent/.agents/skills/slow/SKILL.md", "---\nname: slow\ndescription: A skill on a slow workspace\n---\n"],
+			]);
+			const env = {
+				cwd: "/home/agent",
+				exists: async () => ({ ok: true, value: true }),
+				listDir: async () => ({ ok: true, value: [{ name: "slow", path: "/home/agent/.agents/skills/slow", kind: "directory" }] }),
+				openBinaryReader: (path: string) =>
+					new Promise((resolve) => {
+						const bytes = Buffer.from(text.get(path) ?? "");
+						const reader = { info: async () => ({ ok: true, value: { kind: "file", size: bytes.length } }), read: async () => ({ ok: true, value: bytes }), close: async () => {} };
+						setTimeout(() => resolve(text.has(path) ? { ok: true, value: reader } : { ok: false, error: { code: "not_found", message: "ENOENT" } }), 20_000);
+					}),
+			};
+			const extension = workspaceContextExtension({ home: "/home/agent" });
+			const agents = Promise.resolve(section(extension, "global-agents")!.render({ env } as never, BACKGROUND_CONTEXT)).then((value: unknown) => value, (error: Error) => error.message);
+			const skills = Promise.resolve(section(extension, "global-skills")!.render({ env } as never, BACKGROUND_CONTEXT)).then((value: unknown) => value, (error: Error) => error.message);
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(String(await agents)).toContain("Be brief.");
+			expect(String(await skills)).toContain("<name>slow</name>");
+		} finally {
+			vi.useRealTimers();
 		}
 	});
 
