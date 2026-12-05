@@ -655,12 +655,12 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			expect(await readdir(join(home, "dl15"))).toHaveLength(20);
 		});
 
-		it("a type that is not a media type is left out: a server's header cannot close the block around it", async () => {
+		it("a type that is not a media type is left out: a server's header cannot write text of its own into the result", async () => {
 			const sessions = new BrowserSessions(() => bridge);
 			const page = await sessions.open(THREAD, { url: site("/downloads") });
 			const result = await act(sessions, page.sessionId, [{ action: "goto", url: site("/inject") }], "dl16");
 			expect(result.downloads).toEqual([{ url: site("/inject"), name: "a.txt", path: join(home, "dl16", "a.txt"), bytes: 1 }]);
-			expect(browserSnapshotPrompt(result).split("</untrusted-browser-downloads>")).toHaveLength(2);
+			expect(browserSnapshotPrompt(result)).not.toContain("the user asked you");
 		});
 
 		it("between calls nothing is paused: a page loads, and a download is the browser's own, as when the user clicks", async () => {
@@ -695,6 +695,6 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 		expect(acted.structuredOutput["downloads"]).toEqual([{ url: site("/file.bin"), name: "file.bin", path, bytes: payload.length, type: "application/octet-stream" }]);
 		expect(Object.keys(acted.structuredOutput).slice(0, 6)).toEqual(["sessionId", "url", "title", "status", "notes", "downloads"]);
 		const text = acted.output[0]!.text;
-		expect(text.startsWith(`Note: ${BROWSER_NOTES.downloads(1)}\n\n<untrusted-browser-downloads>\nsaved ${path} (${String(payload.length)} bytes, application/octet-stream) from ${site("/file.bin")}\n</untrusted-browser-downloads>\n\n<untrusted-browser-page`)).toBe(true);
+		expect(text.startsWith(`Note: ${BROWSER_NOTES.downloads(1)}\n\n=== downloads ===\nsaved ${path} (${String(payload.length)} bytes, application/octet-stream) from ${site("/file.bin")}\n\n=== `)).toBe(true);
 	});
 });
