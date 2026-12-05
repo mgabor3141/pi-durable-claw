@@ -437,6 +437,9 @@ services, not cloud APIs, that you run; like every outside service, each tool is
 
 - `web_search` calls a SearXNG JSON endpoint (`SEARXNG_URL`, e.g. `http://searxng:8080`).
 - `web_fetch` calls a page-reader service (`READER_URL`, e.g. `http://reader:8000`) and returns the complete page as main-content Markdown. There is no tool-level character limit; the codemode output limit decides what reaches the model.
+  The result is a string: the page in an `<untrusted-web-page>` block, and above it a line `Final URL: ...` when the
+  page ended on another URL and `HTTP status: N` when the browser fallback read it and the status was not 200 (the
+  reader reports no status).
 - `summarize` makes one model call over supplied text or a workspace file; it is not a subagent and cannot run tools.
 - `browser_open`, `browser_act`, `browser_snapshot`, `browser_screenshot` and `browser_close` drive T3's preview
   browser, a Browserless Chromium the harness reaches over CDP (`BROWSERLESS_URL`, for example
