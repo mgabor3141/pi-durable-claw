@@ -322,6 +322,10 @@ export function withSecretsKeptOut(tool: ToolRegistration, store: SecretStore): 
 	} as ToolRegistration;
 }
 
+/** The thread tools that read threads back into a context. A value a person typed into a message, or one a tool printed
+ * before its secret was saved, is stored as it was. */
+const THREAD_READS: ReadonlySet<string> = new Set(["thread_search", "thread_read", "thread_log"]);
+
 /** The thread tools whose results hold what waits in a thread as it was written: a queued message (`t3_queue`), a
  * question card (`t3_pending_request`). Their arguments go through as written: an edit or an answer is the agent's to
  * word, and a value in it is what the agent meant to send. */
@@ -358,10 +362,10 @@ function cutEndsScrubbed(result: ToolExecutionResult<JsonValue>, store: SecretSt
 }
 
 /** The bridge's thread tools with the harness's secrets: `schedule_task` takes a webhook's signing secret by name
- * (`withSigningSecret`), and what waits in a thread comes back with a saved secret's value as its placeholder
- * (`withResultsScrubbed`). */
+ * (`withSigningSecret`), the reading tools give a saved secret's value back as its placeholder (`withSecretsKeptOut`),
+ * and so does what waits in a thread (`withResultsScrubbed`). */
 export function withThreadSecrets(tools: readonly ToolRegistration[], store: SecretStore, log: Logger): ToolRegistration[] {
-	return tools.map((tool) => (tool.name === "schedule_task" ? withSigningSecret(tool, store, log) : THREAD_PENDING.has(tool.name) ? withResultsScrubbed(tool, store) : tool));
+	return tools.map((tool) => (tool.name === "schedule_task" ? withSigningSecret(tool, store, log) : THREAD_READS.has(tool.name) ? withSecretsKeptOut(tool, store) : THREAD_PENDING.has(tool.name) ? withResultsScrubbed(tool, store) : tool));
 }
 
 /** What `secrets` answers, by action, as its text and as the value a script gets. */

@@ -238,3 +238,32 @@ it("output held back as the start of a value, then left out before the next chun
 	await withSecrets(tool, secrets, log).execute({ command: "cat token" } as never, streaming as never, {} as never);
 	expect(streamed).toEqual(["token=", "${GITHUB_TOKEN}", ["rest\n", skipped]]);
 });
+
+it("thread_search, thread_read and thread_log give a saved secret's value back as its name; schedule_task still takes one by name", async () => {
+	const { secrets } = await store();
+	// What a thread holds as it was written: a person typed the token into a message.
+	const reader = (name: string) => {
+		const seen: unknown[] = [];
+		return {
+			seen,
+			name,
+			description: "reads threads",
+			parameters: object({}),
+			async execute(args: unknown) {
+				seen.push(args);
+				const value = { matches: [{ snippet: "my token is ghp_0123456789abcdef" }] };
+				return { output: [{ type: "text", text: JSON.stringify(value) }], structuredOutput: value };
+			},
+		} as unknown as ToolRegistration & { seen: unknown[] };
+	};
+	const tools = ["thread_search", "thread_read", "thread_log", "schedule_task"].map(reader);
+	const wrapped = withThreadSecrets(tools, secrets, log);
+	for (const [index, name] of ["thread_search", "thread_read", "thread_log"].entries()) {
+		const result = (await wrapped[index]!.execute({ query: "ghp_0123456789abcdef" } as never, api([]), {} as never)) as { output: { text: string }[]; structuredOutput: unknown };
+		expect(result.output[0]!.text, name).toBe(JSON.stringify({ matches: [{ snippet: "my token is ${GITHUB_TOKEN}" }] }));
+		expect(result.structuredOutput, name).toEqual({ matches: [{ snippet: "my token is ${GITHUB_TOKEN}" }] });
+		expect(tools[index]!.seen, name).toEqual([{ query: "${GITHUB_TOKEN}" }]);
+	}
+	await wrapped[3]!.execute({ prompt: "p", schedule: { type: "webhook", signature: { secret: "${PIN}" } } } as never, api([]), {} as never);
+	expect(tools[3]!.seen).toEqual([{ prompt: "p", schedule: { type: "webhook", signature: { secret: "1234" } } }]);
+});
