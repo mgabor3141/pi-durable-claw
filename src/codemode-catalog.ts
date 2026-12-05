@@ -91,18 +91,21 @@ const PLAIN = new Set(["string", "number", "boolean", "null", "object", "unknown
  * What a script's call resolves to, in short, as TypeScript reads: `string` for a tool without an output schema (its
  * text), else the value's field names (`?` when optional), with the shape of fields that are objects, lists, unions or
  * constants, down to `depth` levels below the top. Limits and descriptions stay in `describeTool()`. Local `$ref`s
- * resolve against `root`; one that leads back to a schema it is inside of is `unknown`.
+ * resolve against `root`, by pointer (`#/$defs/Node`) or by `$id` (pi-schema's `recursive()`). A tree's node is shown
+ * again in its children, a level down each time; a schema met again inside itself at the same level (a list of itself,
+ * a union with itself) would never end, and is `unknown`.
  */
-export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, inside: readonly unknown[] = []): string {
+export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, inside: readonly (readonly [unknown, number])[] = []): string {
 	if (schema === undefined) return "string";
 	let node = schema;
 	for (const seen = new Set<unknown>(); typeof node === "object" && node !== null && typeof (node as { $ref?: unknown }).$ref === "string" && !seen.has(node); ) {
 		seen.add(node);
-		node = resolveSchemaRef((node as { $ref: string }).$ref, root) ?? node;
+		const ref = (node as { $ref: string }).$ref;
+		node = resolveSchemaRef(ref, root) ?? withId(root, ref) ?? node;
 	}
-	if (typeof node !== "object" || node === null || inside.includes(node)) return "unknown";
+	if (typeof node !== "object" || node === null || inside.some(([above, level]) => above === node && level === depth)) return "unknown";
 	const at = node as Record<string, unknown>;
-	const down = (child: unknown, levels: number) => shapeOf(child, root, levels, [...inside, node]);
+	const down = (child: unknown, levels: number) => shapeOf(child, root, levels, [...inside, [node, depth]]);
 	const variants = at.anyOf ?? at.oneOf;
 	if (Array.isArray(variants) && variants.length > 0) return variants.map((variant) => down(variant, depth)).join(" | ");
 	if (at.const !== undefined) return JSON.stringify(at.const);
@@ -121,6 +124,18 @@ export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, insi
 		return fields.length === 0 ? "object" : `{ ${fields.join(", ")} }`;
 	}
 	return at.type === "integer" ? "number" : typeof at.type === "string" ? at.type : "unknown";
+}
+
+/** The subschema of `schema` whose `$id` is `id`. */
+function withId(schema: unknown, id: string, seen = new Set<unknown>()): unknown {
+	if (typeof schema !== "object" || schema === null || seen.has(schema)) return undefined;
+	seen.add(schema);
+	if ((schema as { $id?: unknown }).$id === id) return schema;
+	for (const child of Object.values(schema)) {
+		const found = withId(child, id, seen);
+		if (found !== undefined) return found;
+	}
+	return undefined;
 }
 
 /** A group's lines. A tool that resolves to the same shape as one above it in the group says `same as <that tool>`

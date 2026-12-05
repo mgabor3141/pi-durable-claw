@@ -92,6 +92,17 @@ describe("shapeOf", () => {
 		expect(shapeOf({ $ref: "#/$defs/Missing" })).toBe("unknown");
 	});
 
+	it("follows a tree's node into its children, by pointer or by $id, down to the depth limit", () => {
+		const node = (ref: string) => ({ type: "object", properties: { name: { type: "string" }, children: { type: "array", items: { $ref: ref } } }, required: ["name"] });
+		const tree = "{ name, children?: { name, children?: { name, children? }[] }[] }";
+		expect(shapeOf({ $ref: "#/$defs/Node", $defs: { Node: node("#/$defs/Node") } })).toBe(tree);
+		// pi-schema's `recursive()`: the node has an `$id`, and its children refer to it by that.
+		expect(shapeOf({ ...node("Node"), $id: "Node" })).toBe(tree);
+		expect(shapeOf({ type: "object", properties: { roots: { type: "array", items: { ...node("Node"), $id: "Node" } } }, required: ["roots"] })).toBe("{ roots: { name, children?: { name, children? }[] }[] }");
+		// An object that is also a union with itself makes no progress either.
+		expect(shapeOf({ type: "object", properties: { a: { type: "string" } }, anyOf: [{ $ref: "#" }] })).toBe("unknown");
+	});
+
 	it("leaves out limits, formats, defaults and descriptions", () => {
 		const schema = {
 			type: "object",
