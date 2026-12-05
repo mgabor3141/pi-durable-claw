@@ -77,6 +77,17 @@ describe("shapeOf", () => {
 		);
 	});
 
+	it("shows each member of a union once, a list in parentheses only when its item is a union, and a tuple as one", () => {
+		expect(shapeOf({ anyOf: [{ type: ["string", "null"] }, { type: "null" }] })).toBe("string | null");
+		expect(shapeOf({ anyOf: [{ enum: ["local", "worktree", null] }, { type: "null" }] })).toBe('"local" | "worktree" | null');
+		// A union inside the item's object, or a " | " inside a string, does not make the item a union.
+		expect(shapeOf({ type: "array", items: { type: "object", properties: { at: { anyOf: [{ type: "string" }, { type: "null" }] } }, required: ["at"] } })).toBe("{ at: string | null }[]");
+		expect(shapeOf({ type: "array", items: { const: "a | b" } })).toBe('"a | b"[]');
+		expect(shapeOf({ type: "array", items: { anyOf: [{ const: "a | b" }, { type: "null" }] } })).toBe('("a | b" | null)[]');
+		// pi-schema's `tuple()`: `prefixItems`, and `items: false`.
+		expect(shapeOf({ type: "array", items: { type: "array", prefixItems: [{ type: "integer" }, { type: "integer" }], items: false } })).toBe("[number, number][]");
+	});
+
 	it("follows local $refs, and a $ref back into a schema it is inside of is unknown", () => {
 		const schema = {
 			$ref: "#/$defs/Page",

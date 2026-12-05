@@ -107,13 +107,14 @@ export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, insi
 	const at = node as Record<string, unknown>;
 	const down = (child: unknown, levels: number) => shapeOf(child, root, levels, [...inside, [node, depth]]);
 	const variants = at.anyOf ?? at.oneOf;
-	if (Array.isArray(variants) && variants.length > 0) return variants.map((variant) => down(variant, depth)).join(" | ");
+	if (Array.isArray(variants) && variants.length > 0) return union(variants.map((variant) => down(variant, depth)));
 	if (at.const !== undefined) return JSON.stringify(at.const);
-	if (Array.isArray(at.enum)) return at.enum.map((value) => JSON.stringify(value)).join(" | ");
-	if (Array.isArray(at.type)) return at.type.map((type) => down({ ...at, type }, depth)).join(" | ");
+	if (Array.isArray(at.enum)) return union(at.enum.map((value) => JSON.stringify(value)));
+	if (Array.isArray(at.type)) return union(at.type.map((type) => down({ ...at, type }, depth)));
+	if (Array.isArray(at.prefixItems)) return `[${at.prefixItems.map((item) => down(item, depth)).join(", ")}]`;
 	if (at.type === "array") {
 		const item = down(at.items ?? {}, depth);
-		return item.includes(" | ") ? `(${item})[]` : `${item}[]`;
+		return members(item).length > 1 ? `(${item})[]` : `${item}[]`;
 	}
 	if (at.type === "object" || at.properties !== undefined) {
 		const required = new Set(Array.isArray(at.required) ? at.required : []);
@@ -124,6 +125,33 @@ export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, insi
 		return fields.length === 0 ? "object" : `{ ${fields.join(", ")} }`;
 	}
 	return at.type === "integer" ? "number" : typeof at.type === "string" ? at.type : "unknown";
+}
+
+/** A union of shapes, each member once: `string | null` and `null` make `string | null`. */
+function union(shapes: readonly string[]): string {
+	return [...new Set(shapes.flatMap(members))].join(" | ");
+}
+
+/** A shape's members if it is a union: split at its own ` | `, not at one inside brackets or a string. */
+function members(shape: string): string[] {
+	const found: string[] = [];
+	let depth = 0;
+	let quoted = false;
+	let start = 0;
+	for (let index = 0; index < shape.length; index++) {
+		const char = shape[index]!;
+		if (quoted) {
+			if (char === "\\") index++;
+			else if (char === '"') quoted = false;
+		} else if (char === '"') quoted = true;
+		else if ("([{".includes(char)) depth++;
+		else if (")]}".includes(char)) depth--;
+		else if (depth === 0 && shape.startsWith(" | ", index)) {
+			found.push(shape.slice(start, index));
+			start = index + 3;
+		}
+	}
+	return [...found, shape.slice(start)];
 }
 
 /** The subschema of `schema` whose `$id` is `id`. */
