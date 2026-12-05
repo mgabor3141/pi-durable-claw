@@ -339,6 +339,8 @@ export class DownloadCatcher {
 	readonly #onDownload = (download: Download) => this.#track(this.#browserDownload(download));
 	/** Downloads begun so far: an action during which one began ended in it, whatever the action's own wait said. */
 	started = 0;
+	/** A later call on the page took the session over: pausing is its now, and this one must not turn it off. */
+	#superseded = false;
 
 	private constructor(cdp: CDPSession, page: Page, folder: DownloadFolder, deadline: number) {
 		this.#cdp = cdp;
@@ -375,8 +377,17 @@ export class DownloadCatcher {
 			await Promise.race([Promise.allSettled([...this.#work]), new Promise((resolve) => setTimeout(resolve, left).unref())]);
 		}
 		this.#stopListening();
-		await this.#cdp.send("Fetch.disable").catch(() => undefined);
+		if (!this.#superseded) await this.#cdp.send("Fetch.disable").catch(() => undefined);
 		return [...this.#outcomes];
+	}
+
+	/**
+	 * Let a later call's catcher have the page's session: listen no more, so that its paused responses are its own, and
+	 * leave pausing on at the end. What this one has begun still ends here, its paused responses answered.
+	 */
+	supersede(): void {
+		this.#superseded = true;
+		this.#stopListening();
 	}
 
 	#stopListening(): void {

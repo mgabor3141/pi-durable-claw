@@ -114,6 +114,8 @@ interface BrowserSession {
 	devtools: Promise<CDPSession> | undefined;
 	/** The view's size in the last screenshot of the view: a point is refused once the view is no longer that size. */
 	shownView: ViewSize | undefined;
+	/** What takes the downloads of the page's current browser_act call, on the page's one DevTools session. */
+	catcher: DownloadCatcher | undefined;
 }
 
 /** The size of what a page shows, in CSS pixels. */
@@ -330,6 +332,7 @@ export class BrowserSessions {
 			closed: false,
 			devtools: undefined,
 			shownView: undefined,
+			catcher: undefined,
 		};
 		page.setDefaultTimeout(ACTION_TIMEOUT_MS);
 		page.on("console", (message) => {
@@ -360,8 +363,11 @@ export class BrowserSessions {
 		return this.use(conversationId, sessionId, "browser_act", async (session) => {
 			// Files the page downloads during the call go to the workspace; the downloads get the call's time, less what
 			// the page's last read and the answer need.
+			// A call that ran out of time goes on, and so does its catcher: this call's takes the session over from it.
+			if (workspace !== undefined) session.catcher?.supersede();
 			const catcher =
 				workspace === undefined ? undefined : await DownloadCatcher.start(await devtools(session), session.page, new DownloadFolder(workspace, downloadsDir), Date.now() + this.toolTimeoutMs - DOWNLOAD_MARGIN_MS);
+			session.catcher = catcher;
 			let finished = false;
 			const downloads = async () => {
 				finished = true;
@@ -398,6 +404,7 @@ export class BrowserSessions {
 			} finally {
 				// However the call ends, no response stays paused.
 				if (!finished) await catcher?.finish();
+				if (session.catcher === catcher) session.catcher = undefined;
 			}
 		});
 	}

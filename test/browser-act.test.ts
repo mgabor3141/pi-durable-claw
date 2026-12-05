@@ -39,6 +39,8 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 	/** The workspace: a folder of this machine, through the same environment interface the harness's workspace has. */
 	let home: string;
 	let workspace: WorkspaceFiles;
+	/** The requests the site was sent, as "METHOD /path". */
+	const served: string[] = [];
 	/** 300 KB of every byte value: more than one piece of a DevTools stream's 64 KB default. */
 	const payload = Buffer.from(Array.from({ length: 300_000 }, (_, index) => (index * 7) % 256));
 	const opened: Page[] = [];
@@ -64,6 +66,7 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 		browser = await chromium.connectOverCDP(launched.wsUrl);
 		profile = browser.contexts()[0]!;
 		server = createServer((request, response) => {
+			served.push(`${request.method ?? ""} ${request.url ?? ""}`);
 			const send = (body: string) => {
 				response.writeHead(200, { "content-type": "text/html" });
 				response.end(body);
@@ -423,6 +426,17 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			expect(await readFile(join(folder, "slow.bin"))).toEqual(payload);
 			expect(await readFile(join(folder, "slow (2).bin"))).toEqual(payload);
 		});
+
+		it("after a call that ran out of time, the next call on the page takes its downloads, and a form is sent once", async () => {
+			const sessions = new BrowserSessions(() => bridge, { toolTimeoutMs: 12_000 });
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			// Its waits go on for a second after the call gave up, and its downloads' catcher with them.
+			await expect(act(sessions, page.sessionId, [{ action: "wait", ms: 10_000 }, { action: "wait", ms: 3_000 }], "dl11")).rejects.toThrow("browser_act timed out after 12 s");
+			served.length = 0;
+			const result = await act(sessions, page.sessionId, [{ action: "wait", ms: 2_500 }, { action: "click", selector: "#send" }], "dl11");
+			expect(result.downloads).toEqual([{ url: site("/report"), name: "résumé.csv", path: join(home, "dl11", "résumé.csv"), bytes: Buffer.byteLength("asked,month=2026-11\n"), type: "text/csv" }]);
+			expect(served).toEqual(["POST /report"]);
+		}, 40_000);
 
 		it("a file over the limit is refused from its header, and nothing is kept", async () => {
 			const sessions = new BrowserSessions(() => bridge);
