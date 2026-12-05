@@ -79,7 +79,8 @@ already got, completed nested calls never run twice, and the script continues li
 `read`/`write`/`edit`/`bash` are offered to the model too (one command needs no script around it) and scripts call
 them as well; every other harness tool is registered with `callers: ["tools"]`, so only scripts call it, and so are MCP
 tools: the codemode section is a catalog of the harness's tools (the model's own four named once, the rest on one line
-each, with `describeTool()` for their declarations) and leaves MCP tools out, which scripts find with `searchTools()`.
+each: the description's first sentence and what a script's call resolves to, with `describeTool()` for their
+declarations) and leaves MCP tools out, which scripts find with `searchTools()`.
 The model is offered those four, `codemode` and the bridge's `request_secret` and `ask_user`, and that list never
 changes, so the prompt cache holds (the README's "A fixed system prompt").
 **Verified (spike):** upstream's extension runs a model script whose only capabilities are the conversation's

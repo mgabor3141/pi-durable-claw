@@ -275,8 +275,10 @@ differ. A prompt rendered again the same shows nothing. A file that cannot be re
 The codemode section is a catalog (`src/codemode-catalog.ts`): `read`, `write`, `edit` and `bash`, whose definitions the
 request carries as the model's own tools, are named once with what each gives a script, said of the call a script
 makes (`tools.read`; a plain `read(...)` is not defined there); every other harness tool has
-one line (its description's first sentence), and a script reads a tool's declaration with `describeTool(name)` before
-first using it, as tool search works in Claude Code and Codex. Declaring every tool in full made the prompt about
+one line: its description's first sentence, then `→` and what a script's call resolves to (`string`, or the value's
+fields, as deep as fits in 160 characters; `same as <tool>` for a shape the tool above it in its group has shown). A
+script reads a tool's declaration with `describeTool(name)` before first using it, as tool search works in Claude Code
+and Codex. Declaring every tool in full made the prompt about
 7,000 tokens. MCP tools are left out
 of it, since a server can bring dozens; scripts find them with `searchTools()`. A tool registered after the prompt was rendered can
 be called at once and is found the same way. `src/fixed-prompt.ts` keeps the prompt, and
