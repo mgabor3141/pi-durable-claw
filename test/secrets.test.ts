@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { afterEach, expect, it } from "vitest";
 import { SecretStore, secretsTool, withSecrets, withSecretsKeptOut, withSigningSecret } from "../src/secrets.ts";
+import { structuredOf } from "./structured.ts";
 import { object } from "../src/schema.ts";
 
 const dirs: string[] = [];
@@ -93,7 +94,8 @@ it("a shell command gets the secrets it names as environment variables, not as t
 it("scripts list, set and delete secrets by name", async () => {
 	const { secrets } = await store();
 	const tool = secretsTool(secrets);
-	const run = async (args: unknown) => JSON.parse(((await tool.execute(args as never, {} as never, {} as never)) as { output: { text: string }[] }).output[0]!.text);
+	// A script gets the value as an object, the same as the text.
+	const run = async (args: unknown) => structuredOf(tool, await tool.execute(args as never, {} as never, {} as never)) as Record<string, unknown> & { secrets: { name: string }[] };
 	expect((await run({ action: "list" })).secrets.map((entry: { name: string }) => entry.name)).toEqual(["GITHUB_TOKEN", "PIN"]);
 	expect(await run({ action: "set", name: "OPENAI_API_KEY", value: "sk-test-abcdefgh" })).toEqual({ saved: "OPENAI_API_KEY" });
 	expect(secrets.get("OPENAI_API_KEY")).toBe("sk-test-abcdefgh");

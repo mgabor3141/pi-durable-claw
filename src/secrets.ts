@@ -12,7 +12,7 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { defineTool, type ToolExecutionApi, type ToolExecutionResult, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { McpOAuthState } from "@earendil-works/pi-mcp/oauth";
 import { SECRETS_TOOL_DESCRIPTION } from "./prompts.ts";
-import { opt, str, union } from "@earendil-works/pi-schema";
+import { arr, bool, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import { literal, object } from "./schema.ts";
 
 /** A secret's name: an environment variable's, so a shell can use it as one. */
@@ -261,6 +261,9 @@ export function withSecretsKeptOut(tool: ToolRegistration, store: SecretStore): 
 	} as ToolRegistration;
 }
 
+/** What `secrets` answers, by action, as its text and as the value a script gets. */
+const SECRETS_RESULT = union([object({ secrets: arr(object({ name: str(), updatedAt: str() })) }), object({ deleted: bool() }), object({ saved: str() })]);
+
 /** The agent's own tool for its secrets: list their names, set one it already has, delete one. Scripts only. */
 export function secretsTool(store: SecretStore): ToolRegistration {
 	return defineTool({
@@ -271,9 +274,10 @@ export function secretsTool(store: SecretStore): ToolRegistration {
 			name: opt(str({ pattern: SECRET_NAME.source })),
 			value: opt(str()),
 		}),
+		structuredOutputSchema: SECRETS_RESULT,
 		callers: ["tools"],
 		async execute(args) {
-			const answer = (value: unknown) => ({ output: [{ type: "text" as const, text: JSON.stringify(value) }] });
+			const answer = (value: Static<typeof SECRETS_RESULT>) => ({ output: [{ type: "text" as const, text: JSON.stringify(value) }], structuredOutput: value });
 			if (args.action === "list") return answer({ secrets: store.names() });
 			if (args.name === undefined) throw new Error(`${args.action} needs a name.`);
 			if (args.action === "delete") return answer({ deleted: await store.delete(args.name) });
