@@ -43,6 +43,22 @@ describe("a download's file in the workspace", () => {
 			await rm(home, { recursive: true, force: true });
 		}
 	});
+
+	it("one call saves 200 MB at most; a file that would pass it is not kept", async () => {
+		const home = await mkdtemp(join(tmpdir(), "claw-browser-files-"));
+		try {
+			const folder = new DownloadFolder({ env: new NodeExecutionEnv({ cwd: home }), context: BACKGROUND_CONTEXT }, "much");
+			const megabyte = Buffer.alloc(1024 * 1024, 7);
+			const pieces = (count: number) => async () => (count-- > 0 ? megabyte : undefined);
+			const deadline = Date.now() + 60_000;
+			expect((await folder.save({ url: "http://shop.test/1.bin", name: "1.bin" }, pieces(100), deadline)).bytes).toBe(100 * 1024 * 1024);
+			expect((await folder.save({ url: "http://shop.test/2.bin", name: "2.bin" }, pieces(100), deadline)).bytes).toBe(100 * 1024 * 1024);
+			expect(await folder.save({ url: "http://shop.test/3.bin", name: "3.bin" }, pieces(1), deadline)).toEqual({ url: "http://shop.test/3.bin", name: "3.bin", error: BROWSER_DOWNLOAD_ERRORS.tooMuch(200 * 1024 * 1024) });
+			expect((await readdir(join(home, "much"))).sort()).toEqual(["1.bin", "2.bin"]);
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
+	});
 });
 
 const html = (title: string, body: string) => `<!doctype html><title>${title}</title><body style="margin:0">${body}</body>`;
@@ -149,6 +165,8 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				for (const [index, start] of [0, 100_000, 200_000].entries()) setTimeout(() => (index === 2 ? response.end(payload.subarray(start)) : response.write(payload.subarray(start, start + 100_000))), index * 300);
 				return;
 			}
+			if (request.url === "/many") return send(html("Many", Array.from({ length: 25 }, (_, index) => `<iframe src="/one?n=${String(index)}" style="display:none"></iframe>`).join("")));
+			if (request.url?.startsWith("/one?n=")) return file({ "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="one.bin"' }, "one");
 			if (request.url === "/endless") {
 				response.writeHead(200, { "content-type": "text/plain" });
 				const timer = setInterval(() => response.write(Buffer.alloc(65_536, 65)), 200);
@@ -536,6 +554,16 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			const waited = await act(sessions, page.sessionId, [{ action: "click", selector: "#stall", timeoutMs: 1_000 }, { action: "evaluate", expression: "1" }], "dl14");
 			expect(waited.evaluated).toBe("1");
 			expect(waited.downloads).toEqual([expect.objectContaining({ name: "stall.bin", error: BROWSER_DOWNLOAD_ERRORS.late })]);
+		});
+
+		it("one call saves 20 files at most: a page that downloads more by itself gets the rest refused", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			const result = await act(sessions, page.sessionId, [{ action: "goto", url: site("/many") }, { action: "wait", ms: 1_000 }], "dl15");
+			expect(result.downloads).toHaveLength(25);
+			expect(result.downloads!.filter((download) => download.path !== undefined)).toHaveLength(20);
+			expect(result.downloads!.filter((download) => download.error === BROWSER_DOWNLOAD_ERRORS.tooMany(20))).toHaveLength(5);
+			expect(await readdir(join(home, "dl15"))).toHaveLength(20);
 		});
 
 		it("between calls nothing is paused: a page loads, and a download is the browser's own, as when the user clicks", async () => {

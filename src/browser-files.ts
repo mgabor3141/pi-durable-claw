@@ -1,7 +1,7 @@
 import { withoutAbortSignal, type Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { CDPSession, Download, Page } from "playwright-core";
-import { BROWSER_DOWNLOAD_ERRORS, MAX_ATTACH_FILE_MB, MAX_ATTACH_MB, MAX_DOWNLOAD_MB, browserAttachNotAFile, browserAttachTooLarge, browserAttachTooMuch } from "./prompts.ts";
+import { BROWSER_DOWNLOAD_ERRORS, MAX_ATTACH_FILE_MB, MAX_ATTACH_MB, MAX_DOWNLOAD_FILES, MAX_DOWNLOAD_MB, MAX_DOWNLOADS_MB, browserAttachNotAFile, browserAttachTooLarge, browserAttachTooMuch } from "./prompts.ts";
 
 /**
  * The browser's files and the workspace's. The browser runs in another container (Browserless), and the harness's own
@@ -68,6 +68,11 @@ function value<T>(result: { ok: true; value: T } | { ok: false; error: Error }, 
  * time. What bounds it is the workspace's disk and the call's minute, in which it must arrive.
  */
 export const MAX_DOWNLOAD_BYTES = MAX_DOWNLOAD_MB * 1024 * 1024;
+/**
+ * The most one call saves: a page can download any number of files without a click (thirty hidden frames), and the
+ * workspace's disk is the user's.
+ */
+export const MAX_DOWNLOADS_BYTES = MAX_DOWNLOADS_MB * 1024 * 1024;
 /** One read of a download from the browser, and one write of it to the workspace. */
 const DOWNLOAD_CHUNK_BYTES = 1024 * 1024;
 /** How long past the deadline a call waits for its downloads to say that they were late. */
@@ -209,6 +214,9 @@ export class DownloadFolder {
 	readonly #workspace: WorkspaceFiles;
 	readonly #given: string;
 	#path: Promise<string> | undefined;
+	/** The files the call began to save, and the bytes it holds of them, against the limits of one call. */
+	#files = 0;
+	#bytes = 0;
 
 	constructor(workspace: WorkspaceFiles, folder: string = DEFAULT_DOWNLOAD_FOLDER) {
 		this.#workspace = workspace;
@@ -221,20 +229,25 @@ export class DownloadFolder {
 		const url = source.url.startsWith("data:") ? `${source.url.slice(0, 60)}…` : source.url;
 		const told = { url, name: source.name, ...(source.type === undefined ? {} : { type: source.type }) };
 		if (source.length !== undefined && source.length > MAX_DOWNLOAD_BYTES) return { ...told, error: BROWSER_DOWNLOAD_ERRORS.tooLarge(source.length, MAX_DOWNLOAD_BYTES, false) };
+		if (this.#files >= MAX_DOWNLOAD_FILES) return { ...told, error: BROWSER_DOWNLOAD_ERRORS.tooMany(MAX_DOWNLOAD_FILES) };
+		if (source.length !== undefined && this.#bytes + source.length > MAX_DOWNLOADS_BYTES) return { ...told, error: BROWSER_DOWNLOAD_ERRORS.tooMuch(MAX_DOWNLOADS_BYTES) };
+		this.#files += 1;
 		let partial: string | undefined;
 		let held: string | undefined;
+		let bytes = 0;
 		try {
 			const folder = await this.#folder();
 			const name = await this.#free(folder, source.name);
 			held = `${folder}/${name}`;
 			partial = `${folder}/.${name}.${Math.random().toString(36).slice(2, 10)}.part`;
-			let bytes = 0;
 			let first = true;
 			for (;;) {
 				const piece = await beforeDeadline(pieces(), deadline);
 				if (piece === undefined) break;
 				bytes += piece.length;
+				this.#bytes += piece.length;
 				if (bytes > MAX_DOWNLOAD_BYTES) throw new DownloadFailure(BROWSER_DOWNLOAD_ERRORS.tooLarge(bytes, MAX_DOWNLOAD_BYTES, true));
+				if (this.#bytes > MAX_DOWNLOADS_BYTES) throw new DownloadFailure(BROWSER_DOWNLOAD_ERRORS.tooMuch(MAX_DOWNLOADS_BYTES));
 				written(first ? await env.writeFile(partial, piece, context) : await env.appendFile(partial, piece, context));
 				first = false;
 			}
@@ -244,6 +257,8 @@ export class DownloadFolder {
 			partial = undefined;
 			return { ...told, name, path, bytes };
 		} catch (error) {
+			// Nothing of it is kept: its bytes are the call's to use again.
+			this.#bytes -= bytes;
 			return { ...told, error: error instanceof DownloadFailure ? error.message : BROWSER_DOWNLOAD_ERRORS.unsaved(error instanceof Error ? error.message : String(error)) };
 		} finally {
 			// Also when the thread was stopped: an aborted context makes every file operation fail, the cleanup too.
