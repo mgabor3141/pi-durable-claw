@@ -70,6 +70,8 @@ function value<T>(result: { ok: true; value: T } | { ok: false; error: Error }, 
 export const MAX_DOWNLOAD_BYTES = MAX_DOWNLOAD_MB * 1024 * 1024;
 /** One read of a download from the browser, and one write of it to the workspace. */
 const DOWNLOAD_CHUNK_BYTES = 1024 * 1024;
+/** How long past the deadline a call waits for its downloads to say that they were late. */
+const FINISH_GRACE_MS = 1_000;
 /** How long a response taken as the browser's own download waits for the browser to announce it, with its name. */
 export const DOWNLOAD_EVENT_MS = 2_000;
 /** Where downloads go when the call names no folder. */
@@ -352,6 +354,9 @@ export class DownloadCatcher {
 	readonly #deadline: number;
 	readonly #work = new Set<Promise<void>>();
 	readonly #outcomes: DownloadOutcome[] = [];
+	/** Downloads begun and not ended, as the model is told of them. */
+	readonly #begun = new Set<{ readonly url: string; readonly name: string }>();
+	#finished = false;
 	/**
 	 * Responses taken as files that were the browser's own downloads (a link with a `download` attribute), by address:
 	 * the browser announces the download after its response was taken, with the name the page gave it.
@@ -394,15 +399,27 @@ export class DownloadCatcher {
 		return this.started > count;
 	}
 
-	/** Wait for the downloads under way (until the deadline), stop pausing responses, and say what was saved. */
+	/**
+	 * Wait for the downloads under way (until the deadline), stop pausing responses, and say what was saved. A download
+	 * still under way then is told as late, and what it does afterwards is not told.
+	 */
 	async finish(): Promise<DownloadOutcome[]> {
-		while (this.#work.size > 0 && Date.now() < this.#deadline) {
-			const left = this.#deadline - Date.now();
+		// Every read of a download ends at the deadline: a moment past it lets those say so themselves.
+		const end = this.#deadline + FINISH_GRACE_MS;
+		while (this.#work.size > 0 && Date.now() < end) {
+			const left = end - Date.now();
 			await Promise.race([Promise.allSettled([...this.#work]), new Promise((resolve) => setTimeout(resolve, left).unref())]);
 		}
 		this.#stopListening();
 		if (!this.#superseded) await this.#cdp.send("Fetch.disable").catch(() => undefined);
-		return [...this.#outcomes];
+		this.#finished = true;
+		return [...this.#outcomes, ...[...this.#begun].map((begun) => ({ ...begun, error: BROWSER_DOWNLOAD_ERRORS.late }))];
+	}
+
+	/** A download has ended: told, unless the call's answer is given already. */
+	#ended(begun: { readonly url: string; readonly name: string }, outcome: DownloadOutcome): void {
+		this.#begun.delete(begun);
+		if (!this.#finished) this.#outcomes.push(outcome);
 	}
 
 	/**
@@ -448,6 +465,8 @@ export class DownloadCatcher {
 					})
 				: undefined;
 		if (give !== undefined) this.#taken.set(url, give);
+		const begun = { url, name: source.name };
+		this.#begun.add(begun);
 		let outcome!: DownloadOutcome;
 		let stream: string | undefined;
 		try {
@@ -467,7 +486,7 @@ export class DownloadCatcher {
 			const name = await named;
 			if (give !== undefined && this.#taken.get(url) === give) this.#taken.delete(url);
 			if (name !== undefined && outcome.path !== undefined && name !== outcome.name) outcome = await this.#folder.rename({ ...outcome, path: outcome.path }, name);
-			this.#outcomes.push(outcome);
+			this.#ended(begun, outcome);
 		}
 	}
 
@@ -484,27 +503,26 @@ export class DownloadCatcher {
 			taken(name);
 			return;
 		}
-		try {
-			if (url.startsWith("data:")) {
-				// Decoded here: the address is the file, and it is already in the harness's memory.
-				if (url.length * 0.75 > MAX_DOWNLOAD_BYTES) throw new DownloadFailure(BROWSER_DOWNLOAD_ERRORS.tooLarge(Math.round(url.length * 0.75), MAX_DOWNLOAD_BYTES, false));
-				const answer = await fetch(url);
-				const type = mediaType(answer.headers.get("content-type") ?? undefined);
-				const bytes = new Uint8Array(await answer.arrayBuffer());
-				let given = false;
-				this.#outcomes.push(await this.#folder.save({ url, name, ...(type === undefined ? {} : { type }) }, async () => (given ? undefined : ((given = true), bytes)), this.#deadline));
-				return;
-			}
-			if (url.startsWith("blob:")) {
-				this.#outcomes.push(await this.#blob(url, name));
-				return;
-			}
-			if (!url.startsWith("http:") && !url.startsWith("https:")) throw new DownloadFailure(BROWSER_DOWNLOAD_ERRORS.scheme(url.slice(0, url.indexOf(":") + 1)));
-			if (this.#sent.has(url)) throw new DownloadFailure(BROWSER_DOWNLOAD_ERRORS.sent);
-			this.#outcomes.push(await this.#fetchAgain(url, name));
-		} catch (error) {
-			this.#outcomes.push({ url: url.startsWith("data:") ? `${url.slice(0, 60)}…` : url, name, error: error instanceof DownloadFailure ? error.message : BROWSER_DOWNLOAD_ERRORS.unsaved(error instanceof Error ? error.message : String(error)) });
+		const begun = { url: url.startsWith("data:") ? `${url.slice(0, 60)}…` : url, name };
+		this.#begun.add(begun);
+		this.#ended(begun, await this.#take(url, name).catch((error: unknown) => ({ ...begun, error: error instanceof DownloadFailure ? error.message : BROWSER_DOWNLOAD_ERRORS.unsaved(error instanceof Error ? error.message : String(error)) })));
+	}
+
+	/** The bytes of a download the browser began itself, by its address's kind. */
+	async #take(url: string, name: string): Promise<DownloadOutcome> {
+		if (url.startsWith("data:")) {
+			// Decoded here: the address is the file, and it is already in the harness's memory.
+			if (url.length * 0.75 > MAX_DOWNLOAD_BYTES) throw new DownloadFailure(BROWSER_DOWNLOAD_ERRORS.tooLarge(Math.round(url.length * 0.75), MAX_DOWNLOAD_BYTES, false));
+			const answer = await fetch(url);
+			const type = mediaType(answer.headers.get("content-type") ?? undefined);
+			const bytes = new Uint8Array(await answer.arrayBuffer());
+			let given = false;
+			return await this.#folder.save({ url, name, ...(type === undefined ? {} : { type }) }, async () => (given ? undefined : ((given = true), bytes)), this.#deadline);
 		}
+		if (url.startsWith("blob:")) return await this.#blob(url, name);
+		if (!url.startsWith("http:") && !url.startsWith("https:")) throw new DownloadFailure(BROWSER_DOWNLOAD_ERRORS.scheme(url.slice(0, url.indexOf(":") + 1)));
+		if (this.#sent.has(url)) throw new DownloadFailure(BROWSER_DOWNLOAD_ERRORS.sent);
+		return await this.#fetchAgain(url, name);
 	}
 
 	/** A `blob:` address: the page still holds the blob, unless its script let go of it already. Read in pieces. */

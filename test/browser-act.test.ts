@@ -98,6 +98,7 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				<a id="zip" download href="/file.zip">an archive, with a download attribute</a>
 				<a id="renamed" download="report-2026.zip" href="/export?id=5">a file the download attribute names</a>
 				<a id="slow" href="/slow.bin">a file that takes a moment</a>
+				<a id="endless" download="endless.txt" href="/endless">a text without end, which the download attribute makes the browser's own download</a>
 				<a id="stall" href="/stall">a file whose server stops sending</a>
 				<script>document.getElementById("blob").href = URL.createObjectURL(new Blob(["made by the page"], { type: "text/plain" }));</script>`;
 			if (request.url === "/downloads") return send(html("Downloads", page));
@@ -129,6 +130,12 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				// The same bytes in three parts, 300 ms apart: long enough for two calls to save it at once.
 				response.writeHead(200, { "content-type": "application/octet-stream" });
 				for (const [index, start] of [0, 100_000, 200_000].entries()) setTimeout(() => (index === 2 ? response.end(payload.subarray(start)) : response.write(payload.subarray(start, start + 100_000))), index * 300);
+				return;
+			}
+			if (request.url === "/endless") {
+				response.writeHead(200, { "content-type": "text/plain" });
+				const timer = setInterval(() => response.write(Buffer.alloc(65_536, 65)), 200);
+				request.on("close", () => clearInterval(timer));
 				return;
 			}
 			if (request.url === "/stall") {
@@ -489,6 +496,15 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			expect(await readdir(join(home, "dl8"))).toEqual([]);
 			expect((await sessions.read(THREAD, page.sessionId)).title).toBe("Downloads");
 			expect((await act(sessions, page.sessionId, [{ action: "click", selector: "#page" }], "dl8")).title).toBe("Targets");
+		});
+
+		it("a download the browser began itself that is still arriving at the deadline is told as late, and nothing is kept", async () => {
+			const sessions = new BrowserSessions(() => bridge, { toolTimeoutMs: 12_000 });
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			const result = await act(sessions, page.sessionId, [{ action: "click", selector: "#endless" }], "dl13");
+			expect(result.downloads).toEqual([expect.objectContaining({ url: site("/endless"), name: "endless.txt", error: BROWSER_DOWNLOAD_ERRORS.late })]);
+			await new Promise((resolve) => setTimeout(resolve, 1_000));
+			expect(await readdir(join(home, "dl13")).catch(() => [])).toEqual([]);
 		});
 
 		it("between calls nothing is paused: a page loads, and a download is the browser's own, as when the user clicks", async () => {
