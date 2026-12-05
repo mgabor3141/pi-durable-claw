@@ -102,17 +102,24 @@ describe("broker parts", () => {
 	it("Browserless's token is in no error and no log line when the browser cannot be reached, whatever BROWSERLESS_URL's scheme", { timeout: 30_000 }, async () => {
 		// Playwright quotes an http(s):// endpoint whole, query and all, when it cannot connect; a ws:// one without its query.
 		const token = "bl-token/0123456789 abcdef";
+		// BROWSERLESS_TOKEN, which `host.ts` puts into the URL; or a token written into BROWSERLESS_URL itself, which Playwright
+		// quotes as written: a base64 one with "+" (a space once decoded), or one with a lower-case escape.
+		const givens = [
+			{ url: (base: string) => base, token, forms: [token, encodeURIComponent(token), "bl-token%2F0123456789+abcdef"] },
+			{ url: (base: string) => `${base}?token=Zm9v+YmFy/MDEyMzQ1Njc4OQ==`, token: undefined, forms: ["MDEyMzQ1Njc4OQ"] },
+			{ url: (base: string) => `${base}?token=secret%2fpart0123456789`, token: undefined, forms: ["part0123456789"] },
+		];
 		// Nothing listens on 5580: Browserless is down. 5581 refuses a second client, as Browserless does with CONCURRENT=1.
 		const busy = createServer((_request, response) => void response.writeHead(429, { "content-type": "text/plain" }).end("Too Many Requests"));
 		await new Promise<void>((resolve) => busy.listen(5581, "127.0.0.1", resolve));
 		try {
 			for (const scheme of ["ws", "http"]) {
-				for (const port of [5580, 5581]) {
+				for (const port of [5580, 5581]) for (const given of givens) {
 					const { dir, paths } = await scratch();
 					const logged: string[] = [];
 					const log = (message: string, fields?: Record<string, unknown>) => void logged.push(JSON.stringify({ message, ...fields }));
 					// As `host.ts` builds it.
-					const broker = new BrowserBroker({ endpoint: browserEndpoint(`${scheme}://127.0.0.1:${port}/chromium`, token), ...paths, connectTimeoutMs: 5_000, log: { info: log, warn: log } });
+					const broker = new BrowserBroker({ endpoint: browserEndpoint(given.url(`${scheme}://127.0.0.1:${port}/chromium`), given.token), ...paths, connectTimeoutMs: 5_000, log: { info: log, warn: log } });
 					await broker.start();
 					const readerDown = (async () => new Response(JSON.stringify({ detail: "upstream blocked" }), { status: 502 })) as unknown as typeof fetch;
 					const said = await fetchWithFallback("http://reader:8000", "https://example.com/", broker, { fetch: readerDown }).then(() => "answered", (error: Error) => error.message);
@@ -120,7 +127,7 @@ describe("broker parts", () => {
 					await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 					expect(said, `${scheme} ${port}`).toContain("in the browser: unavailable: could not connect to the browser");
 					const shown = [said, ...logged].join("\n");
-					expect([token, encodeURIComponent(token), "bl-token%2F0123456789+abcdef"].filter((form) => shown.includes(form)), `${scheme} ${port}: ${shown}`).toEqual([]);
+					expect(given.forms.filter((form) => shown.includes(form)), `${scheme} ${port}: ${shown}`).toEqual([]);
 				}
 			}
 		} finally {

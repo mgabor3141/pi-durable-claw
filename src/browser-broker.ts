@@ -411,8 +411,10 @@ export class BrowserBroker {
 	#withoutToken(text: string): string {
 		const token = new URL(this.#endpoint).searchParams.get("token");
 		if (token === null || token === "") return text;
+		// As the endpoint itself writes it, which is what Playwright quotes: "+" for a space, a lower-case escape.
+		const written = /[?&]token=([^&#]*)/.exec(this.#endpoint)?.[1] ?? token;
 		let result = text;
-		for (const form of new Set([token, encodeURIComponent(token), new URLSearchParams({ token }).toString().slice("token=".length)])) result = result.split(form).join("[Browserless token]");
+		for (const form of new Set([written, token, encodeURIComponent(token), new URLSearchParams({ token }).toString().slice("token=".length)])) result = result.split(form).join("[Browserless token]");
 		return result;
 	}
 
