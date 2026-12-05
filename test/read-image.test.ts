@@ -155,7 +155,7 @@ it("a file of size 0 that never ends (as in /proc) is read up to a bound, and an
 			.then((result) => (result as unknown as { structuredOutput: { text: string } }).structuredOutput.text, (error: Error) => error.message);
 	try {
 		expect(await read("/proc/self/pagemap")).toBe(
-			"/proc/self/pagemap: a file of unknown size (as in /proc or /sys) that gave more than 67108864 bytes, so it is not read whole. Read from it with bash, with a bound such as head -c or timeout.",
+			"/proc/self/pagemap: a file of unknown size (as in /proc or /sys) that gave more than 67108864 bytes, so it is not read. Read from it with bash, with a bound such as head -c or timeout.",
 		);
 		expect(await read("/proc/self/status")).toMatch(/^Name:/);
 	} finally {

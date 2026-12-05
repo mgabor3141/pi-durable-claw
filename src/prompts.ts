@@ -192,7 +192,7 @@ export function fileOver2GiB(path: string, size: number): string {
 
 /** `read`'s answer for a file whose size is unknown (size 0, as in /proc or /sys) that gave more than it takes of one. */
 export function unknownSizeTooLarge(path: string, maxBytes: number): string {
-	return `${path}: a file of unknown size (as in /proc or /sys) that gave more than ${maxBytes} bytes, so it is not read whole. Read from it with bash, with a bound such as head -c or timeout.`;
+	return `${path}: a file of unknown size (as in /proc or /sys) that gave more than ${maxBytes} bytes, so it is not read. Read from it with bash, with a bound such as head -c or timeout.`;
 }
 
 export const SSH_TOOL_DESCRIPTION =
