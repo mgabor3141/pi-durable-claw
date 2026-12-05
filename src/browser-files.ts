@@ -185,12 +185,19 @@ function dispositionName(header: string | undefined): string | undefined {
 /** A source of a download's bytes, read a piece at a time; `undefined` at the end. */
 type Pieces = () => Promise<Uint8Array | undefined>;
 
+/**
+ * The downloads being written now, by every call, as the paths they will have. A name is found free at the start of a
+ * download and taken at its end: two calls at once (two pages of one script) saving the same name into one folder would
+ * otherwise both find it free, and one file would replace the other.
+ */
+const WRITING = new Set<string>();
+
 /** A download that did not finish: the reason is the model's to read. */
 class DownloadFailure extends Error {}
 
 /**
  * Where one call's downloads go: a folder of the workspace, made at the first download. Names are kept apart: a name
- * already in the folder, or given to another download of the call, gets " (2)", " (3)", …; a file is written under a
+ * already in the folder, or being written by another download of any call, gets " (2)", " (3)", …; a file is written under a
  * hidden name of its own and renamed when it is whole, so a download that fails leaves nothing behind and none is seen
  * half written.
  */
@@ -198,7 +205,6 @@ export class DownloadFolder {
 	readonly #workspace: WorkspaceFiles;
 	readonly #given: string;
 	#path: Promise<string> | undefined;
-	readonly #taken = new Set<string>();
 
 	constructor(workspace: WorkspaceFiles, folder: string = DEFAULT_DOWNLOAD_FOLDER) {
 		this.#workspace = workspace;
@@ -212,9 +218,11 @@ export class DownloadFolder {
 		const told = { url, name: source.name, ...(source.type === undefined ? {} : { type: source.type }) };
 		if (source.length !== undefined && source.length > MAX_DOWNLOAD_BYTES) return { ...told, error: BROWSER_DOWNLOAD_ERRORS.tooLarge(source.length, MAX_DOWNLOAD_BYTES, false) };
 		let partial: string | undefined;
+		let held: string | undefined;
 		try {
 			const folder = await this.#folder();
 			const name = await this.#free(folder, source.name);
+			held = `${folder}/${name}`;
 			partial = `${folder}/.${name}.${Math.random().toString(36).slice(2, 10)}.part`;
 			let bytes = 0;
 			let first = true;
@@ -235,6 +243,7 @@ export class DownloadFolder {
 			return { ...told, error: error instanceof DownloadFailure ? error.message : BROWSER_DOWNLOAD_ERRORS.unsaved(error instanceof Error ? error.message : String(error)) };
 		} finally {
 			if (partial !== undefined) await env.remove(partial, { force: true }, context).catch(() => undefined);
+			if (held !== undefined) WRITING.delete(held);
 		}
 	}
 
@@ -258,10 +267,15 @@ export class DownloadFolder {
 		const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
 		for (let count = 1; count <= 1_000; count += 1) {
 			const candidate = count === 1 ? name : `${stem} (${String(count)})${extension}`;
-			if (this.#taken.has(candidate)) continue;
-			if (written(await env.exists(`${folder}/${candidate}`, context))) continue;
-			this.#taken.add(candidate);
-			return candidate;
+			const path = `${folder}/${candidate}`;
+			if (WRITING.has(path)) continue;
+			// Held before the folder is asked, so that no other download takes it in between.
+			WRITING.add(path);
+			const there = await env.exists(path, context);
+			if (there.ok && !there.value) return candidate;
+			WRITING.delete(path);
+			// A folder that cannot be asked fails the download; a name already there is passed over.
+			written(there);
 		}
 		throw new DownloadFailure(BROWSER_DOWNLOAD_ERRORS.crowded(folder, name));
 	}

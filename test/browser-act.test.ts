@@ -92,6 +92,7 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				<a id="data" download="data.txt" href="data:text/plain;base64,${Buffer.from("data bytes").toString("base64")}">a data: address</a>
 				<a id="huge" href="/huge.bin">a file over the limit</a>
 				<a id="page" href="/targets">a page</a>
+				<a id="slow" href="/slow.bin">a file that takes a moment</a>
 				<a id="stall" href="/stall">a file whose server stops sending</a>
 				<script>document.getElementById("blob").href = URL.createObjectURL(new Blob(["made by the page"], { type: "text/plain" }));</script>`;
 			if (request.url === "/downloads") return send(html("Downloads", page));
@@ -117,6 +118,12 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			// Types the browser downloads itself, without being told to.
 			if (request.url === "/data.csv") return file({ "content-type": "text/csv" }, "a,b\n1,2\n");
 			if (request.url === "/doc.pdf") return file({ "content-type": "application/pdf" }, "%PDF-1.4\n%%EOF\n");
+			if (request.url === "/slow.bin") {
+				// The same bytes in three parts, 300 ms apart: long enough for two calls to save it at once.
+				response.writeHead(200, { "content-type": "application/octet-stream" });
+				for (const [index, start] of [0, 100_000, 200_000].entries()) setTimeout(() => (index === 2 ? response.end(payload.subarray(start)) : response.write(payload.subarray(start, start + 100_000))), index * 300);
+				return;
+			}
 			if (request.url === "/stall") {
 				// Its headers and a kilobyte, then nothing, until the browser lets go.
 				response.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="stall.bin"' });
@@ -403,6 +410,18 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			const pdf = await act(sessions, page.sessionId, [{ action: "goto", url: site("/doc.pdf") }], "dl9");
 			expect(pdf.downloads).toEqual([{ url: site("/doc.pdf"), name: "doc.pdf", path: join(home, "dl9", "doc.pdf"), bytes: 15, type: "application/pdf" }]);
 			expect(await readFile(join(home, "dl9", "data.csv"), "utf8")).toBe("a,b\n1,2\n");
+		});
+
+		it("two calls at once that save the same name into one folder keep both files apart", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const first = await sessions.open(THREAD, { url: site("/downloads") });
+			const second = await sessions.open(THREAD, { url: site("/downloads") });
+			const results = await Promise.all([first, second].map((page) => act(sessions, page.sessionId, [{ action: "click", selector: "#slow" }], "dl10")));
+			const folder = join(home, "dl10");
+			expect(results.map((result) => result.downloads?.[0]?.path).sort()).toEqual([join(folder, "slow (2).bin"), join(folder, "slow.bin")]);
+			expect((await readdir(folder)).sort()).toEqual(["slow (2).bin", "slow.bin"]);
+			expect(await readFile(join(folder, "slow.bin"))).toEqual(payload);
+			expect(await readFile(join(folder, "slow (2).bin"))).toEqual(payload);
 		});
 
 		it("a file over the limit is refused from its header, and nothing is kept", async () => {
