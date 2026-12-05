@@ -23,7 +23,7 @@ import { defineExtension, type Extension, hook, type HookApi, type ToolHookCall,
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { acceptHostKey, connectSsh, forgetHostKey, HostKeyChangedError, HostKeyUnknownError, RemoteExecutionEnv, scanHostKey, type Connection, type SshTarget } from "@earendil-works/pi-env";
 import type { HostCommand, T3Attachment } from "@mgabor3141/pi-durable-t3";
-import { int, opt, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, opt, str } from "@earendil-works/pi-schema";
 import { type Env, setting } from "./env.ts";
 import { object } from "./schema.ts";
 
@@ -549,6 +549,8 @@ export function machineGate(machines: Machines, doing: Readonly<Record<string, (
  * `copy_file`. Scripts only. */
 export function machineTools(machines: Machines): ToolRegistration[] {
 	const text = (value: unknown) => ({ output: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }] });
+	// An answer that is JSON: a script gets it as the value, the text stays as it was.
+	const json = (value: object) => ({ ...text(value), structuredOutput: value });
 	return [
 		{
 			name: "machine_add",
@@ -561,6 +563,7 @@ export function machineTools(machines: Machines): ToolRegistration[] {
 				port: opt(int({ minimum: 1, maximum: 65535, description: "SSH port; default 22" })),
 				cwd: opt(str({ description: "Where commands start and relative paths resolve; default that user's home" })),
 			}),
+			structuredOutputSchema: object({ name: str(), changed: bool(), authorizedKey: str(), next: str() }),
 			callers: ["tools"],
 			async execute(args: { name: string; host: string; user?: string; port?: number; cwd?: string }) {
 				const { authorizedKey, changed } = await machines.add(args.name, {
@@ -569,7 +572,7 @@ export function machineTools(machines: Machines): ToolRegistration[] {
 					...(args.port === undefined ? {} : { port: args.port }),
 					...(args.cwd === undefined ? {} : { cwd: args.cwd }),
 				});
-				return text({ name: args.name, changed, authorizedKey, next: `Append authorizedKey to ~/.ssh/authorized_keys of ${args.user ?? "that user"} on ${args.host}, then use machine: "${args.name}".` });
+				return json({ name: args.name, changed, authorizedKey, next: `Append authorizedKey to ~/.ssh/authorized_keys of ${args.user ?? "that user"} on ${args.host}, then use machine: "${args.name}".` });
 			},
 		} as ToolRegistration,
 		{
@@ -586,6 +589,7 @@ export function machineTools(machines: Machines): ToolRegistration[] {
 			name: "machines_list",
 			description: "The machines you can use (machine: name on bash, read, write, edit), with their address, access in this thread, and the key line to install.",
 			parameters: object({}),
+			structuredOutputSchema: arr(object({ name: str(), host: str(), user: opt(str()), port: opt(int()), cwd: opt(str()), access: str(), hostKeyTrusted: bool(), authorizedKey: str() })),
 			callers: ["tools"],
 			async execute(_args, api) {
 				const threadId = machines.threadOf(api.conversationId);
@@ -596,7 +600,7 @@ export function machineTools(machines: Machines): ToolRegistration[] {
 					hostKeyTrusted: machines.hostKeyFingerprint(name) !== undefined,
 					authorizedKey: machines.authorizedKey(name),
 				}));
-				return text(all);
+				return json(all);
 			},
 		} as ToolRegistration,
 		{

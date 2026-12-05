@@ -19,6 +19,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { harnessExtensions } from "../src/harness.ts";
 import { machineApprovalMs, machineGate, Machines, machinesCommand, machineTools, machineUses, onMachine, parseDuration } from "../src/machines.ts";
 import { object } from "../src/schema.ts";
+import { structuredOf } from "./structured.ts";
 
 const SSHD = "/usr/sbin/sshd";
 const PORT = 22000 + Math.floor(Math.random() * 2000);
@@ -174,6 +175,19 @@ describe("machines", () => {
 		await expect(machines.add("ok", { host: "-oProxyCommand=x" })).rejects.toThrow("not a host");
 		await expect(machines.env("nope", 1)).rejects.toThrow('No machine named "nope". There are: nas.');
 		expect(await gate(machines, [{ machine: "nope", doing: "bash true" }], fakeApi(1))).toEqual({ block: 'No machine named "nope". There are: nas.', parks: 0 });
+	});
+
+	it("machine_add and machines_list give a script their answer as an object, the same as their text", async () => {
+		const { machines } = make("answers", () => ({ decision: "cancel" }));
+		const tool = (name: string) => machineTools(machines).find((candidate) => candidate.name === name)!;
+		const run = async (name: string, args: object) => structuredOf(tool(name), await tool(name).execute(args as never, { conversationId: 1 } as never, BACKGROUND_CONTEXT as never));
+		expect(await run("machine_add", { name: "nas", host: "nas.lan", user: "max", port: 2222 })).toEqual({
+			name: "nas",
+			changed: false,
+			authorizedKey: machines.authorizedKey("nas"),
+			next: 'Append authorizedKey to ~/.ssh/authorized_keys of max on nas.lan, then use machine: "nas".',
+		});
+		expect(await run("machines_list", {})).toEqual([{ name: "nas", host: "nas.lan", user: "max", port: 2222, access: "asks", hostKeyTrusted: false, authorizedKey: machines.authorizedKey("nas") }]);
 	});
 
 	it("lets a gate that runs before the bridge is attached (one woken at startup) wait for it, and ask then", async () => {
