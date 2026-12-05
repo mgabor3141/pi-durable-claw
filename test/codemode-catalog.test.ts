@@ -10,7 +10,7 @@ import { createRegistry, defineExtension, defineTool, Harness, type ToolRegistra
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterEach, describe, expect, it } from "vitest";
-import { catalogSection, shapeOf, summaryOf } from "../src/codemode-catalog.ts";
+import { catalogSection, shapeOf, shownShape, summaryOf } from "../src/codemode-catalog.ts";
 import { harnessExtensions, THREAD_NAMESPACE, threadToolExtensions } from "../src/harness.ts";
 import { object } from "../src/schema.ts";
 
@@ -134,6 +134,41 @@ describe("shapeOf", () => {
 		expect(shapeOf(deep)).toBe("{ a: { b: { c } } }");
 		expect(shapeOf(level("a", level("b", { type: "object", properties: { c: { const: "x" }, d: { type: "array", items: string } } })))).toBe("{ a: { b: { c?, d? } } }");
 		expect(shapeOf(level("a", level("b", string)), undefined, 0)).toBe("{ a }");
+	});
+});
+
+// A long shape would make the line about its value longer than the line about the tool: `mcp`'s five answers were 245
+// characters, a T3 project's 1,441.
+describe("shownShape", () => {
+	const string = { type: "string" };
+	const object = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties) });
+	const fields = (prefix: string, count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`${prefix}${index}`, string]));
+
+	it("is the whole shape while it fits in 160 characters", () => {
+		const shape = shapeOf(object({ items: { type: "array", items: object(fields("field", 15)) } }));
+		expect(shape.length).toBeLessThanOrEqual(160);
+		expect(shownShape(object({ items: { type: "array", items: object(fields("field", 15)) } }))).toBe(shape);
+	});
+
+	it("goes up a level at a time while it does not, to the top-level names, per member of a union", () => {
+		const deep = object({ a: object({ b: object(fields("deepField", 20)) }), c: string });
+		expect(shownShape(deep)).toBe("{ a: { b }, c }");
+		const wide = { anyOf: [object({ first: object(fields("innerField", 20)), kind: { const: "first" } }), object({ second: { type: "array", items: object(fields("itemField", 20)) } })] };
+		expect(shownShape(wide)).toBe("{ first, kind } | { second }");
+	});
+
+	it("is { … } when even the top-level names do not fit, and points to the declaration", () => {
+		expect(shownShape(object(fields("aLongFieldName", 15)))).toBe("{ … }: describeTool shows its fields");
+		expect(shownShape({ anyOf: [object(fields("aLongFieldName", 15)), object(fields("anotherLongName", 15))] })).toBe("{ … }: describeTool shows its fields");
+		expect(shownShape({ type: "array", items: object(fields("aLongFieldName", 15)) })).toBe("{ … }[]: describeTool shows its fields");
+	});
+
+	it("leaves the line of a tool whose cut shape matches another's its own: same as compares whole shapes", () => {
+		const one = object(fields("aLongFieldName", 15));
+		const other = object(fields("anotherLongName", 15));
+		const extensions = [defineExtension({ name: "long", tools: [tool("one", "One.", { structuredOutputSchema: one }), tool("other", "Other.", { structuredOutputSchema: other }), tool("again", "Again.", { structuredOutputSchema: one })] })];
+		const section = catalogSection(extensions.flatMap((extension) => extension.tools ?? []), extensions)!;
+		expect(section).toContain("- one: One. → { … }: describeTool shows its fields\n- other: Other. → { … }: describeTool shows its fields\n- again: Again. → same as one");
 	});
 });
 

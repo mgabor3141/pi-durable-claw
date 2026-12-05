@@ -117,6 +117,7 @@ export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, insi
 		return members(item).length > 1 ? `(${item})[]` : `${item}[]`;
 	}
 	if (at.type === "object" || at.properties !== undefined) {
+		if (depth < 0 && at.properties !== undefined) return "{ … }";
 		const required = new Set(Array.isArray(at.required) ? at.required : []);
 		const fields = Object.entries((at.properties ?? {}) as Record<string, unknown>).map(([name, field]) => {
 			const shape = depth > 0 ? down(field, depth - 1) : "";
@@ -125,6 +126,21 @@ export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, insi
 		return fields.length === 0 ? "object" : `{ ${fields.join(", ")} }`;
 	}
 	return at.type === "integer" ? "number" : typeof at.type === "string" ? at.type : "unknown";
+}
+
+/** The longest shape a line shows. Picked by the catalog with the bridge's output schemas: the browser tools' page (99
+ * characters), `t3_queue`'s three answers (122) and `thread_wait`'s reports (160 at one level down) fit; `mcp`'s five
+ * answers (245) and a T3 project (1,441) do not. */
+const SHAPE_MAX = 160;
+
+/** A tool's shape on its line: as many levels down as fit in SHAPE_MAX, then the top-level field names; a shape whose
+ * names do not fit either is `{ … }`, and its declaration has the rest. */
+export function shownShape(schema: unknown): string {
+	for (const depth of [2, 1, 0]) {
+		const shape = shapeOf(schema, schema, depth);
+		if (shape.length <= SHAPE_MAX) return shape;
+	}
+	return `${shapeOf(schema, schema, -1)}: describeTool shows its fields`;
 }
 
 /** A union of shapes, each member once: `string | null` and `null` make `string | null`. */
@@ -173,9 +189,11 @@ function lines(tools: readonly ToolRegistration[]): string {
 	return tools
 		.map((tool) => {
 			const id = toCodemodeIdentifier(tool.name);
-			const shape = shapeOf(tool.structuredOutputSchema);
-			const same = first.has(shape) ? `same as ${first.get(shape)}` : undefined;
-			if (same === undefined) first.set(shape, id);
+			// The same value is told by its whole shape, which two long ones cut to `{ … }` need not share.
+			const whole = shapeOf(tool.structuredOutputSchema);
+			const shape = shownShape(tool.structuredOutputSchema);
+			const same = first.has(whole) ? `same as ${first.get(whole)}` : undefined;
+			if (same === undefined) first.set(whole, id);
 			return `- ${id === tool.name ? id : `${id} (${tool.name})`}: ${summaryOf(tool.description)} → ${same !== undefined && same.length < shape.length ? same : shape}`;
 		})
 		.join("\n");
