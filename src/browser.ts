@@ -380,11 +380,14 @@ export class BrowserSessions {
 						if (action.action === "evaluate") evaluated.push(clip(evaluateResult(value), MAX_EVALUATE_CHARS).text);
 					} catch (error) {
 						// A navigation that turned into a download never arrives: a goto fails with the browser's "aborted",
-						// and a click may wait for it until it times out. The download is what the action did.
-						if (catcher !== undefined && catcher.started > before) continue;
+						// and a click may wait for it until it times out, after it clicked. With a download begun, that is
+						// what the action did. Any other failure is the action's own, whatever the page downloads meanwhile.
+						const message = String(error);
+						const becameDownload = /net::ERR_ABORTED|Download is starting|waiting for scheduled navigations to finish/u.test(message);
+						if (catcher !== undefined && becameDownload && catcher.started > before) continue;
 						// A goto to a file the browser downloads itself (a CSV, a PDF) is ended by Playwright before the download's
 						// event arrives here.
-						if (catcher !== undefined && /Download is starting/u.test(String(error)) && (await catcher.begun(before, DOWNLOAD_EVENT_MS))) continue;
+						if (catcher !== undefined && /Download is starting/u.test(message) && (await catcher.begun(before, DOWNLOAD_EVENT_MS))) continue;
 						// An action's own timeout is a normal page result, and the page stays as it is.
 						const saved = await downloads();
 						throw new Error(`action ${index + 1} (${action.action}) failed: ${error instanceof Error ? error.message : String(error)}${saved.length === 0 ? "" : ` ${browserDownloadsBefore(saved)}`}`);

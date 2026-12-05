@@ -507,6 +507,20 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			expect(await readdir(join(home, "dl13")).catch(() => [])).toEqual([]);
 		});
 
+		it("an action that fails is reported failed though the page downloaded a file meanwhile; a click that waits for a download is not", async () => {
+			const sessions = new BrowserSessions(() => bridge, { toolTimeoutMs: 12_000 });
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			// A frame of the page downloads a file by itself while the next action waits for something that is not there.
+			const later = `setTimeout(() => { const frame = document.createElement("iframe"); frame.style.display = "none"; frame.src = "/file.bin"; document.body.append(frame); }, 300)`;
+			await expect(act(sessions, page.sessionId, [{ action: "evaluate", expression: later }, { action: "click", selector: "#missing", timeoutMs: 2_000 }, { action: "evaluate", expression: "1" }], "dl14")).rejects.toThrow(
+				/^action 2 \(click\) failed: .*Timeout 2000ms exceeded.* Before that, the page downloaded 1 file\(s\), saved as /su,
+			);
+			// The click is done; only its wait for the navigation, which became a download, runs out.
+			const waited = await act(sessions, page.sessionId, [{ action: "click", selector: "#stall", timeoutMs: 1_000 }, { action: "evaluate", expression: "1" }], "dl14");
+			expect(waited.evaluated).toBe("1");
+			expect(waited.downloads).toEqual([expect.objectContaining({ name: "stall.bin", error: BROWSER_DOWNLOAD_ERRORS.late })]);
+		});
+
 		it("between calls nothing is paused: a page loads, and a download is the browser's own, as when the user clicks", async () => {
 			const sessions = new BrowserSessions(() => bridge);
 			const page = await sessions.open(THREAD, { url: site("/downloads") });
