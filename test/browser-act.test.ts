@@ -370,6 +370,9 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 		expect(seen.x).toBeLessThan(300);
 		await sessions.act(THREAD, page.sessionId, [{ action: "click_at", x: seen.x, y: seen.y }]);
 		expect(await logOf(sessions, page.sessionId)).toContain("click near 0");
+		// A wheel's distance is in the image's pixels too: a turn of 1,000 of them scrolls 1,000 / scale CSS pixels.
+		const turned = await sessions.act(THREAD, page.sessionId, [{ action: "wheel", x: 600, y: 400, deltaY: 1_000 }, { action: "wait", ms: 1_000 }, { action: "evaluate", expression: "scrollY" }]);
+		expect(Math.abs(Number(turned.evaluated) - 1_000 / scale)).toBeLessThan(20);
 		// Inside the view but outside the image: not a point of what the model saw.
 		await expect(sessions.act(THREAD, page.sessionId, [{ action: "click_at", x: drawn.width + 5, y: 10 }])).rejects.toThrow(browserPointOutside(drawn.width + 5, 10, drawn));
 	});

@@ -631,7 +631,10 @@ export class BrowserSessions {
 			case "wheel": {
 				const at = await this.pointIn(session, action.x, action.y);
 				await page.mouse.move(at.x, at.y);
-				await page.mouse.wheel(action.deltaX ?? 0, action.deltaY ?? 0);
+				// Distances are in the pixels points are in: those of the last screenshot of the view.
+				const shown = session.shownView;
+				const [across, down] = shown === undefined ? [1, 1] : [shown.width / shown.image.width, shown.height / shown.image.height];
+				await page.mouse.wheel((action.deltaX ?? 0) * across, (action.deltaY ?? 0) * down);
 				return;
 			}
 			case "type":
