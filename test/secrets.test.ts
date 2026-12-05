@@ -267,3 +267,29 @@ it("thread_search, thread_read and thread_log give a saved secret's value back a
 	await wrapped[3]!.execute({ prompt: "p", schedule: { type: "webhook", signature: { secret: "${PIN}" } } } as never, api([]), {} as never);
 	expect(tools[3]!.seen).toEqual([{ prompt: "p", schedule: { type: "webhook", signature: { secret: "1234" } } }]);
 });
+
+it("thread_list, thread_wait and thread_prompt give a saved secret's value back as its name in what they return; their arguments go through as written", async () => {
+	const { secrets } = await store();
+	const tools = ["thread_list", "thread_wait", "thread_prompt"].map((name) => {
+		const seen: unknown[] = [];
+		return {
+			seen,
+			name,
+			description: "returns messages",
+			parameters: object({}),
+			async execute(args: unknown) {
+				seen.push(args);
+				const value = { report: "[YOU]: my token is ghp_0123456789abcdef" };
+				return { output: [{ type: "text", text: JSON.stringify(value) }], structuredOutput: value };
+			},
+		} as unknown as ToolRegistration & { seen: unknown[] };
+	});
+	const wrapped = withThreadSecrets(tools, secrets, log);
+	for (const [index, tool] of wrapped.entries()) {
+		const args = { message: "Use ghp_0123456789abcdef, or ${GITHUB_TOKEN} as written" };
+		const result = (await tool.execute(args as never, api([]), {} as never)) as { output: { text: string }[]; structuredOutput: unknown };
+		expect(result.output[0]!.text, tool.name).toBe(JSON.stringify({ report: "[YOU]: my token is ${GITHUB_TOKEN}" }));
+		expect(result.structuredOutput, tool.name).toEqual({ report: "[YOU]: my token is ${GITHUB_TOKEN}" });
+		expect(tools[index]!.seen, tool.name).toEqual([{ message: "Use ghp_0123456789abcdef, or ${GITHUB_TOKEN} as written" }]);
+	}
+});

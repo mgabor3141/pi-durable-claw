@@ -328,7 +328,8 @@ async function main(): Promise<void> {
 	// `thread_cancel`): a conversation that is a thread's head acts as that thread. Installed once the bridge exists,
 	// before anything resumes. The `thread_*` tools are codemode's `thread` namespace (`threadToolExtensions`).
 	// `schedule_task` takes a webhook's signing secret as `${NAME}`, so the value is not written into the conversation;
-	// `thread_search`, `thread_read` and `thread_log` give a saved secret's value back as `${NAME}` (`withThreadSecrets`).
+	// `thread_search`, `thread_read` and `thread_log` give a saved secret's value back as `${NAME}`, and so do the results of
+	// `thread_list`, `thread_wait` and `thread_prompt` (`withThreadSecrets`).
 	const threadTools = t3.threadTools({ callers: ["tools"] });
 	for (const extension of threadToolExtensions({ ...threadTools, tools: withThreadSecrets(threadTools.tools ?? [], secrets, log) })) toolRegistry?.install(extension);
 	// T3's inline HTML for scripts: `html_render` shows a page in the caller's thread, kept in /home/agent/attachments;
