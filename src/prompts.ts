@@ -347,10 +347,9 @@ export function untrusted(label: string, source: string, content: string): strin
 	return `<untrusted-${label} source="${source.replaceAll('"', "&quot;")}">\n${content}\n</untrusted-${label}>`;
 }
 
-/** `web_fetch`'s result. The lines above the page are the harness's own words, so they stand outside the block. */
-export function webPagePrompt(source: string, markdown: string, notes: { readonly finalUrl?: string }): string {
-	const lines = notes.finalUrl === undefined ? [] : [`Final URL: ${notes.finalUrl}`];
-	return (lines.length === 0 ? "" : `${lines.join("\n")}\n\n`) + untrusted("web-page", source, markdown);
+/** `web_fetch`'s result: a header naming the page, and where it ended when that is another URL, then the page. */
+export function webPagePrompt(url: string, finalUrl: string, markdown: string): string {
+	return `=== ${finalUrl === url ? url : `${url} -> ${finalUrl}`} ===\n${markdown}`;
 }
 
 export function browserSnapshotPrompt(snapshot: {

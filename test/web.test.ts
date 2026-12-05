@@ -117,17 +117,17 @@ describe("web_fetch's result", () => {
 	afterEach(() => vi.unstubAllGlobals());
 	const run = (tool: unknown, url: string) => (tool as { execute: (args: unknown, api: unknown, context: unknown) => Promise<unknown> }).execute({ url }, {}, { abortSignal: undefined });
 
-	it("is a string: the page as untrusted data, with a line above it only when the page ended on another URL", async () => {
+	it("is a string: a header naming the page, and where it ended when that is another URL, then the page", async () => {
 		const [tool] = webTools({ readerUrl: READER });
 		// No output schema is what makes a script's declaration of the tool say it resolves to a string.
 		expect((tool as { structuredOutputSchema?: unknown }).structuredOutputSchema).toBeUndefined();
 		vi.stubGlobal("fetch", fakeFetch(async () => response({ url: "https://example.com", markdown: "# Same" })));
 		expect(await run(tool, "https://example.com/")).toEqual({
-			output: [{ type: "text", text: '<untrusted-web-page source="https://example.com">\n# Same\n</untrusted-web-page>' }],
+			output: [{ type: "text", text: "=== https://example.com/ ===\n# Same" }],
 		});
 		vi.stubGlobal("fetch", fakeFetch(async () => response({ url: "https://example.com/end", markdown: "# Moved" })));
 		expect(await run(tool, "https://example.com/start")).toEqual({
-			output: [{ type: "text", text: 'Final URL: https://example.com/end\n\n<untrusted-web-page source="https://example.com/end">\n# Moved\n</untrusted-web-page>' }],
+			output: [{ type: "text", text: "=== https://example.com/start -> https://example.com/end ===\n# Moved" }],
 		});
 	});
 });

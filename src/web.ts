@@ -370,8 +370,7 @@ function fetchTool(readerUrl: string, fallback?: BrowserPageReader): ToolRegistr
 			async execute(args, _api, context) {
 				const page = await fetchWithFallback(readerUrl, args.url, fallback, { signal: context.abortSignal });
 				// Parsed again so that a reader's unnormalized URL ("https://x.com" for "https://x.com/") is no move.
-				const finalUrl = new URL(page.finalUrl).href;
-				const text = webPagePrompt(page.finalUrl, page.markdown, finalUrl === page.url ? {} : { finalUrl });
+				const text = webPagePrompt(page.url, new URL(page.finalUrl).href, page.markdown);
 				return { output: [{ type: "text", text }] };
 			},
 		});
