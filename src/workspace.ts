@@ -84,17 +84,18 @@ export const PROMPT_FILE_TIMEOUT_MS = 30_000;
 
 /**
  * The text of a workspace file the harness reads for itself (`~/.mcp.json`, AGENTS.md, a SKILL.md): an ordinary file of
- * at most `OWN_FILE_MAX_BYTES`, read within `OWN_FILE_TIMEOUT_MS`, else a failure, as `readTextFile`'s are (`not_found`
+ * at most `OWN_FILE_MAX_BYTES`, read within `timeoutMs`, else a failure, as `readTextFile`'s are (`not_found`
  * for none). The workspace is the agent's, so the path may name a FIFO nobody writes to, a device without end, or
  * gigabytes; read whole, such a file would hold every thread's model request, or the harness's start. The file is
  * opened once and its kind and size are those of the opened file: pi-env opens without waiting for a FIFO's writer,
- * and refuses what is not a regular file (`invalid`).
+ * and refuses what is not a regular file (`invalid`). A read past its limit goes on until the daemon answers; while
+ * it does, a read of the same path fails at once (`overdueReads`).
  */
 export async function readOwnFile(files: Pick<FileSystem, "openBinaryReader">, path: string, context: Context, timeoutMs = OWN_FILE_TIMEOUT_MS): Promise<Result<string, { code: string; message: string }>> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const late = new Promise<Result<string, { code: string; message: string }>>((resolve) => {
-		timer = setTimeout(() => resolve({ ok: false, error: { code: "unknown", message: `not read within ${timeoutMs / 1000} s` } }), timeoutMs);
-	});
+	const notRead = { ok: false, error: { code: "unknown", message: `not read within ${timeoutMs / 1000} s` } } as const;
+	const overdue = overdueReads.get(files) ?? new Set<string>();
+	overdueReads.set(files, overdue);
+	if (overdue.has(path)) return notRead;
 	const read = async (): Promise<Result<string, { code: string; message: string }>> => {
 		const opened = await files.openBinaryReader(path, undefined, context);
 		if (!opened.ok) return opened;
@@ -109,12 +110,27 @@ export async function readOwnFile(files: Pick<FileSystem, "openBinaryReader">, p
 			await opened.value.close(context);
 		}
 	};
+	const reading = read();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<Result<string, { code: string; message: string }>>((resolve) => {
+		timer = setTimeout(() => {
+			overdue.add(path);
+			const ended = () => overdue.delete(path);
+			reading.then(ended, ended);
+			resolve(notRead);
+		}, timeoutMs);
+	});
 	try {
-		return await Promise.race([read(), late]);
+		return await Promise.race([reading, late]);
 	} finally {
 		clearTimeout(timer);
 	}
 }
+
+/** By workspace, the paths whose read outlived its limit and has not ended (a hung network mount under the file): the
+ * harness checks `~/.mcp.json` before every model request, and each check would otherwise leave one more request
+ * stuck in the daemon, and one more open file, until the connection restarts. */
+const overdueReads = new WeakMap<object, Set<string>>();
 
 /** The most `read` or `summarize` takes of a file whose size is unknown (0, as for a file in /proc or /sys, which may
  * never end): more than such a file holds, and little enough to hold in the harness's memory. */

@@ -212,6 +212,38 @@ describe("~/.mcp.json in the workspace", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("while a read past its limit has not ended, a check answers at once and starts no other read", async () => {
+		vi.useFakeTimers();
+		try {
+			// A file under a mount that hangs: its open is answered only when `end` is called.
+			let opens = 0;
+			let end = () => {};
+			const files = {
+				fileInfo: async () => ({ ok: true, value: { mtimeMs: 1, size: 2 } }),
+				openBinaryReader: () => (opens++, new Promise((resolve) => (end = () => resolve({ ok: false, error: { code: "not_found", message: "ENOENT" } })))),
+			};
+			const source = workspaceSource(files as never, "/home/agent/.mcp.json", BACKGROUND_CONTEXT);
+			const said: unknown[] = [];
+			const check = () => void source.read().then((text) => said.push(text), (error: Error) => said.push(error.message));
+			check();
+			await vi.advanceTimersByTimeAsync(10_000);
+			check();
+			check();
+			await vi.advanceTimersByTimeAsync(0);
+			expect({ said, opens }).toEqual({ said: ["not read within 10 s", "not read within 10 s", "not read within 10 s"], opens: 1 });
+			// Once that read ends, the next check reads again.
+			end();
+			await vi.advanceTimersByTimeAsync(0);
+			check();
+			await vi.advanceTimersByTimeAsync(0);
+			end();
+			await vi.advanceTimersByTimeAsync(0);
+			expect({ said: said.slice(3), opens }).toEqual({ said: [undefined], opens: 2 });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 
 describe("MCP tool names and schemas", () => {
