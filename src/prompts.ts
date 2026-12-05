@@ -155,10 +155,10 @@ export const HARNESS_PREAMBLE =
 	"You are a personal agent in a persistent Linux workspace. Call read, write, edit and bash directly for a single step; for several steps at once (a loop, chained calls, a large output to filter) or any other tool, call codemode: JavaScript that calls the tools the codemode section lists. Keep credentials as named secrets: write ${NAME} where a value goes ($NAME in a shell command). This prompt stays as it is while a thread goes on, except that an edit to AGENTS.md, skills or ~/.mcp.json may reach it as an \"Updated system prompt section\" message, which then replaces that section; without one, such edits show after the user's /reload, a compaction, or in a new thread. Work from evidence, report what actually happened, and keep replies concise.";
 
 export const SECRETS_TOOL_DESCRIPTION =
-	"List, save and delete the harness's secrets, which tools take as ${NAME}. list: their names. set: save a value you already have (one you generated or received); to get one from the user, use request_secret instead, so it never enters the chat. delete: remove one. Use a secret by writing ${NAME} where its value goes (tool arguments, MCP config) or $NAME in a shell command; output shows ${NAME} where a value appeared.";
+	"List, save and delete the harness's secrets, which tools take as ${NAME}. set: save a value you already have; to get one from the user, use request_secret instead, so it never enters the chat. Output shows ${NAME} where a value appeared.";
 
 export const READ_TOOL_DESCRIPTION =
-	"Read a file from the workspace: text, or an image (jpg, png, gif, webp, bmp). offset (1-based) and limit select lines of a text file. Called directly, you get the text, cut at 2,000 lines or 50 KB, or the image itself. In a script you get { type: \"text\", text } with the whole file, or the image as { type: \"image\", data, mimeType }, which image(result) shows you. An image larger than the model takes is shrunk to fit, with a note of the scale. A file that cannot be read as an image says why, and the call fails.";
+	"Read a file from the workspace: text, or an image (jpg, png, gif, webp, bmp). Called directly, you get the text, cut at 2,000 lines or 50 KB, or the image itself. In a script you get { type: \"text\", text } with the whole file, or the image as { type: \"image\", data, mimeType }, which image(result) shows you. An image larger than the model takes is shrunk to fit, with a note of the scale.";
 
 /** `read`'s and `summarize`'s answer for a path that names a device or a FIFO, which would be read without end. (A socket
  * fails to open, with pi-env's own error.) */
@@ -196,7 +196,7 @@ export function unknownSizeTooLarge(path: string, maxBytes: number): string {
 }
 
 export const SSH_TOOL_DESCRIPTION =
-	"Run a command on another machine over SSH, from the workspace with its ~/.ssh keys and config. host: what you would pass to ssh (a name from ~/.ssh/config, user@host, or ssh://user@host:port). command: the remote command line, written as you would type it in the remote shell; it reaches that shell as it is, so it needs no extra quoting. No terminal, no stdin, no prompts: a host that asks for a password fails with exit code 255. A host seen for the first time is trusted and its key saved in ~/.ssh/known_hosts; one whose key has changed since fails with exit code 255. Put a secret into the command as ${NAME}; $VAR and ${VAR} otherwise belong to the remote shell. Returns what bash returns: output, exitCode, truncated.";
+	"Run a command on another machine over SSH, from the workspace with its ~/.ssh keys and config. command reaches the remote shell as it is, so it needs no extra quoting. No terminal, no stdin, no prompts: a host that asks for a password fails with exit code 255. A host seen for the first time is trusted and its key saved in ~/.ssh/known_hosts; one whose key has changed since fails with exit code 255. Put a secret into the command as ${NAME}; $VAR and ${VAR} otherwise belong to the remote shell.";
 export const SSH_PARAMETERS = {
 	host: "As you would pass it to ssh: a name from ~/.ssh/config, user@host, or ssh://user@host:port",
 	command: "The remote command line, as you would type it in the remote shell",
@@ -204,7 +204,7 @@ export const SSH_PARAMETERS = {
 } as const;
 
 export const MCP_TOOL_DESCRIPTION =
-	"Check and sign in to your MCP servers, which you configure in ~/.mcp.json (Claude Code's format, HTTP servers only); scripts find their tools with searchTools(). status: each server's connection and tool count, and what is wrong with the configuration or a server; call it after editing ~/.mcp.json. login: sign the harness in to a server that uses OAuth (one without an Authorization header); answers a sign-in link; give it to the user (or open it in the browser panel). It answers signedIn instead when the stored sign-in could be renewed without one. When they approve, the browser returns to this harness and the server connects by itself. If their browser cannot reach the harness, ask them to paste the URL it ended on, and pass it as complete's redirectUrl. logout: forget the server's sign-in. Tokens are kept and refreshed by the harness, never shown.";
+	"Check and sign in to your MCP servers, which you configure in ~/.mcp.json (Claude Code's format, HTTP servers only); scripts find their tools with searchTools(). status: call it after editing ~/.mcp.json. login: sign the harness in to a server that uses OAuth (one without an Authorization header); answers a sign-in link; give it to the user (or open it in the browser panel). It answers signedIn instead when the stored sign-in could be renewed without one. When they approve, the browser returns to this harness and the server connects by itself. If their browser cannot reach the harness, ask them to paste the URL it ended on, and pass it as complete's redirectUrl. Tokens are kept and refreshed by the harness, never shown.";
 export const MCP_PARAMETERS = {
 	server: "The server's name in ~/.mcp.json (login, logout)",
 	redirectUrl: "The URL the user's browser ended on (complete)",
