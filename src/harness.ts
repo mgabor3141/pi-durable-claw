@@ -9,7 +9,7 @@ import { recordConversationStart, workspaceContextExtension } from "./context.ts
 import { codemodeTimersExtension, timerGlobal } from "./codemode-timers.ts";
 import { codemodeCatalogExtension } from "./codemode-catalog.ts";
 import { preambleExtension } from "./preamble.ts";
-import { MEMORY_NAMESPACE_DESCRIPTION } from "./prompts.ts";
+import { MEMORY_NAMESPACE_DESCRIPTION, THREAD_NAMESPACE_DESCRIPTION } from "./prompts.ts";
 import { fixedPromptExtension } from "./fixed-prompt.ts";
 import { compactionExtension, type CompactionOptions } from "./compaction.ts";
 import { browserTools, type SharedBrowserProvider } from "./browser.ts";
@@ -149,10 +149,7 @@ export function harnessExtensions(options: HarnessExtensionOptions = {}): readon
 export const MEMORY_NAMESPACE: ToolNamespace = { name: "memory", description: MEMORY_NAMESPACE_DESCRIPTION };
 
 /** The thread tools, grouped in codemode's listing. */
-export const THREAD_NAMESPACE: ToolNamespace = {
-	name: "thread",
-	description: "Other agents' threads: start a child or follow up (thread_prompt), wait for, read, search, list and stop threads",
-};
+export const THREAD_NAMESPACE: ToolNamespace = { name: "thread", description: THREAD_NAMESPACE_DESCRIPTION };
 
 /**
  * The bridge's thread tools as two extensions: the `thread_*` tools, the `thread` namespace, and the rest (scheduled

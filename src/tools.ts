@@ -2,7 +2,7 @@ import { posix } from "node:path";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { createBashTool, createEditTool, createReadTool, createWriteTool, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import type { ImageContent } from "@earendil-works/pi-ai";
-import { READ_TOOL_DESCRIPTION, SSH_TOOL_DESCRIPTION, fileOver2GiB, unknownSizeTooLarge } from "./prompts.ts";
+import { READ_TOOL_DESCRIPTION, SSH_PARAMETERS, SSH_TOOL_DESCRIPTION, fileOver2GiB, unknownSizeTooLarge } from "./prompts.ts";
 import { num, opt, str, union } from "@earendil-works/pi-schema";
 import { literal, object } from "./schema.ts";
 import { UNKNOWN_SIZE_MAX_BYTES, readRegularFile } from "./workspace.ts";
@@ -122,9 +122,9 @@ export function sshTool(): ToolRegistration {
 		name: "ssh",
 		description: SSH_TOOL_DESCRIPTION,
 		parameters: object({
-			host: str({ description: "As you would pass it to ssh: a name from ~/.ssh/config, user@host, or ssh://user@host:port" }),
-			command: str({ description: "The remote command line, as you would type it in the remote shell" }),
-			timeout: opt(num({ description: "Timeout in seconds (optional, no default timeout)" })),
+			host: str({ description: SSH_PARAMETERS.host }),
+			command: str({ description: SSH_PARAMETERS.command }),
+			timeout: opt(num({ description: SSH_PARAMETERS.timeout })),
 		}),
 		callers: ["tools"],
 		execute: (args: { host: string; command: string; timeout?: number }, api, context) =>

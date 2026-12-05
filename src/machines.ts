@@ -25,6 +25,7 @@ import { acceptHostKey, connectSsh, forgetHostKey, HostKeyChangedError, HostKeyU
 import type { HostCommand, T3Attachment } from "@mgabor3141/pi-durable-t3";
 import { arr, bool, int, opt, str } from "@earendil-works/pi-schema";
 import { type Env, setting } from "./env.ts";
+import { COPY_FILE_TOOL_DESCRIPTION, MACHINE_ADD_PARAMETERS, MACHINE_ADD_TOOL_DESCRIPTION, MACHINE_PARAMETER_DESCRIPTION, MACHINE_REMOVE_TOOL_DESCRIPTION, MACHINES_LIST_TOOL_DESCRIPTION } from "./prompts.ts";
 import { object } from "./schema.ts";
 
 /** A machine as `machines.json` keeps it. */
@@ -498,7 +499,7 @@ export function onMachine(tool: ToolRegistration, machines: Machines): ToolRegis
 		...tool,
 		parameters: {
 			...parameters,
-			properties: { ...parameters.properties, machine: { type: "string", description: "Run it on this machine (machines_list) instead of the workspace" } },
+			properties: { ...parameters.properties, machine: { type: "string", description: MACHINE_PARAMETER_DESCRIPTION } },
 		} as never,
 		async execute(args, api, context) {
 			const { machine, ...rest } = args as Record<string, unknown>;
@@ -554,14 +555,13 @@ export function machineTools(machines: Machines): ToolRegistration[] {
 	return [
 		{
 			name: "machine_add",
-			description:
-				"Add another machine the harness can reach, or change one, under a name. Returns the harness's public key for it: put that line in ~/.ssh/authorized_keys of the user there (with access you have, or ask the user to). The private key stays with the harness. Then pass machine: name to bash, read, write or edit; the first use asks the user to approve the connection.",
+			description: MACHINE_ADD_TOOL_DESCRIPTION,
 			parameters: object({
-				name: str({ description: "Lowercase letters, digits and dashes: nas, pi, gpu-box" }),
-				host: str({ description: "Host name or address" }),
-				user: opt(str({ description: "The user to log in as; default the harness's own, node" })),
-				port: opt(int({ minimum: 1, maximum: 65535, description: "SSH port; default 22" })),
-				cwd: opt(str({ description: "Where commands start and relative paths resolve; default that user's home" })),
+				name: str({ description: MACHINE_ADD_PARAMETERS.name }),
+				host: str({ description: MACHINE_ADD_PARAMETERS.host }),
+				user: opt(str({ description: MACHINE_ADD_PARAMETERS.user })),
+				port: opt(int({ minimum: 1, maximum: 65535, description: MACHINE_ADD_PARAMETERS.port })),
+				cwd: opt(str({ description: MACHINE_ADD_PARAMETERS.cwd })),
 			}),
 			structuredOutputSchema: object({ name: str(), changed: bool(), authorizedKey: str(), next: str() }),
 			callers: ["tools"],
@@ -577,7 +577,7 @@ export function machineTools(machines: Machines): ToolRegistration[] {
 		} as ToolRegistration,
 		{
 			name: "machine_remove",
-			description: "Remove a machine: the harness's key for it, its trusted host key, its access grants, and its connection.",
+			description: MACHINE_REMOVE_TOOL_DESCRIPTION,
 			parameters: object({ name: str() }),
 			callers: ["tools"],
 			async execute(args: { name: string }) {
@@ -587,7 +587,7 @@ export function machineTools(machines: Machines): ToolRegistration[] {
 		} as ToolRegistration,
 		{
 			name: "machines_list",
-			description: "The machines you can use (machine: name on bash, read, write, edit), with their address, access in this thread, and the key line to install.",
+			description: MACHINES_LIST_TOOL_DESCRIPTION,
 			parameters: object({}),
 			structuredOutputSchema: arr(object({ name: str(), host: str(), user: opt(str()), port: opt(int()), cwd: opt(str()), access: str(), hostKeyTrusted: bool(), authorizedKey: str() })),
 			callers: ["tools"],
@@ -605,8 +605,7 @@ export function machineTools(machines: Machines): ToolRegistration[] {
 		} as ToolRegistration,
 		{
 			name: "copy_file",
-			description:
-				"Copy a file, of any size or kind, between the workspace and a machine, or between machines: from and to are each { path, machine? } (no machine: the workspace). Overwrites the destination; makes its folder. For a folder, tar it first.",
+			description: COPY_FILE_TOOL_DESCRIPTION,
 			parameters: object({
 				from: object({ path: str(), machine: opt(str()) }),
 				to: object({ path: str(), machine: opt(str()) }),

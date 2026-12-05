@@ -33,7 +33,7 @@ import {
 	type McpServerConfig,
 	type SecretResolver,
 } from "./config.ts";
-import { MCP_TOOL_DESCRIPTION, mcpNeedsSecrets, mcpNeedsSignIn } from "../prompts.ts";
+import { MCP_PARAMETERS, MCP_TOOL_DESCRIPTION, mcpNeedsSecrets, mcpNeedsSignIn } from "../prompts.ts";
 import { type McpOAuth, needsSignIn, usesOAuth } from "./oauth.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { abortable } from "@mgabor3141/pi-durable-t3";
@@ -211,8 +211,8 @@ export class McpManager {
 			description: MCP_TOOL_DESCRIPTION,
 			parameters: object({
 				action: union([literal("status"), literal("login"), literal("complete"), literal("logout")]),
-				server: opt(str({ description: "The server's name in ~/.mcp.json (login, logout)" })),
-				redirectUrl: opt(str({ description: "The URL the user's browser ended on (complete)" })),
+				server: opt(str({ description: MCP_PARAMETERS.server })),
+				redirectUrl: opt(str({ description: MCP_PARAMETERS.redirectUrl })),
 			}),
 			structuredOutputSchema: result,
 			callers: ["tools"],

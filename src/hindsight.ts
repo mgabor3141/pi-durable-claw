@@ -39,7 +39,7 @@ import { defineExtension, defineTool, GenerationTask, hook, ProviderDoc, type Co
 import { HindsightClient } from "@vectorize-io/hindsight-client";
 import { scheduledTaskOf, type MessageContextAnswer, type MessageContextRequest, type ThreadOrigin } from "@mgabor3141/pi-durable-t3";
 import { arr, int, opt, recursive, type Schema, str } from "@earendil-works/pi-schema";
-import { MEMORY_NOTES_CONTEXT, MEMORY_NOTES_NO_TOOLS, MEMORY_PAGE_CREATED_NOTE, MEMORY_PAGE_REWRITTEN_NOTE, MEMORY_RETAIN_CONTEXT, MEMORY_RETAIN_DESCRIPTION, MEMORY_PAGES_CREATE_DESCRIPTION, MEMORY_PAGES_CREATE_FOLDER_DESCRIPTION, MEMORY_PAGES_DELETE_DESCRIPTION, MEMORY_PAGES_LIST_DESCRIPTION, MEMORY_PAGES_READ_DESCRIPTION, MEMORY_PAGES_SEARCH_DESCRIPTION, MEMORY_PAGES_UPDATE_DESCRIPTION, MEMORY_RECALL_DESCRIPTION, MEMORY_REFLECT_DESCRIPTION, memoriesBlock, memoriesUnavailable, memoryNotesPrompt } from "./prompts.ts";
+import { MEMORY_NOTES_CONTEXT, MEMORY_NOTES_NO_TOOLS, MEMORY_PAGE_CREATED_NOTE, MEMORY_PAGE_REWRITTEN_NOTE, MEMORY_RETAIN_CONTEXT, MEMORY_RETAIN_DESCRIPTION, MEMORY_PAGES_CREATE_DESCRIPTION, MEMORY_PAGES_CREATE_FOLDER_DESCRIPTION, MEMORY_PAGES_DELETE_DESCRIPTION, MEMORY_PAGES_LIST_DESCRIPTION, MEMORY_PAGES_READ_DESCRIPTION, MEMORY_PAGES_SEARCH_DESCRIPTION, MEMORY_PAGES_UPDATE_DESCRIPTION, MEMORY_PAGES_CREATE_FOLDER_PARAMETERS, MEMORY_PAGES_CREATE_PARAMETERS, MEMORY_PAGES_DELETE_PARAMETERS, MEMORY_PAGES_READ_PARAMETERS, MEMORY_PAGES_SEARCH_PARAMETERS, MEMORY_PAGES_UPDATE_PARAMETERS, MEMORY_RECALL_DESCRIPTION, MEMORY_RECALL_PARAMETERS, MEMORY_REFLECT_DESCRIPTION, MEMORY_REFLECT_PARAMETERS, MEMORY_RETAIN_PARAMETERS, memoriesBlock, memoriesUnavailable, memoryNotesPrompt } from "./prompts.ts";
 import { askMessage, requestMessages, requestPayload } from "./on-conversation.ts";
 import { answeredOf, cacheHolds } from "./prompt-cache.ts";
 import { object } from "./schema.ts";
@@ -499,8 +499,8 @@ export class Hindsight {
 				name: "memory_recall",
 				description: MEMORY_RECALL_DESCRIPTION,
 				parameters: object({
-					query: str({ minLength: 1, maxLength: 2_000, description: "What to look for, in words." }),
-					maxTokens: opt(int({ minimum: 100, maximum: 8_192, description: "How much to return, in tokens. Default 2,048." })),
+					query: str({ minLength: 1, maxLength: 2_000, description: MEMORY_RECALL_PARAMETERS.query }),
+					maxTokens: opt(int({ minimum: 100, maximum: 8_192, description: MEMORY_RECALL_PARAMETERS.maxTokens })),
 				}),
 				callers: ["tools"],
 				async execute(args, _api, context) {
@@ -512,7 +512,7 @@ export class Hindsight {
 			defineTool({
 				name: "memory_retain",
 				description: MEMORY_RETAIN_DESCRIPTION,
-				parameters: object({ content: str({ minLength: 1, maxLength: 20_000, description: "The statements to remember, one per line." }) }),
+				parameters: object({ content: str({ minLength: 1, maxLength: 20_000, description: MEMORY_RETAIN_PARAMETERS.content }) }),
 				callers: ["tools"],
 				async execute(args, api, context) {
 					const conversationId = (api as { conversationId?: ConversationId } | undefined)?.conversationId;
@@ -529,8 +529,8 @@ export class Hindsight {
 				name: "memory_reflect",
 				description: MEMORY_REFLECT_DESCRIPTION,
 				parameters: object({
-					query: str({ minLength: 1, maxLength: 2_000, description: "The question." }),
-					context: opt(str({ maxLength: 2_000, description: "What the answer is for." })),
+					query: str({ minLength: 1, maxLength: 2_000, description: MEMORY_REFLECT_PARAMETERS.query }),
+					context: opt(str({ maxLength: 2_000, description: MEMORY_REFLECT_PARAMETERS.context })),
 				}),
 				callers: ["tools"],
 				async execute(args, _api, context) {
@@ -553,8 +553,8 @@ export class Hindsight {
 				name: "memory_pages_search",
 				description: MEMORY_PAGES_SEARCH_DESCRIPTION,
 				parameters: object({
-					query: str({ minLength: 1, maxLength: 2_000, description: "What to search for." }),
-					limit: opt(int({ minimum: 1, maximum: 50, description: "How many pages to return. Default 10." })),
+					query: str({ minLength: 1, maxLength: 2_000, description: MEMORY_PAGES_SEARCH_PARAMETERS.query }),
+					limit: opt(int({ minimum: 1, maximum: 50, description: MEMORY_PAGES_SEARCH_PARAMETERS.limit })),
 				}),
 				structuredOutputSchema: object({ results: arr(object({ id: str(), name: str(), sourceQuery: opt(str()), snippet: str() })) }),
 				callers: ["tools"],
@@ -571,7 +571,7 @@ export class Hindsight {
 			defineTool({
 				name: "memory_pages_read",
 				description: MEMORY_PAGES_READ_DESCRIPTION,
-				parameters: object({ pageId: str({ minLength: 1, description: "The page id from memory_pages_list or memory_pages_search." }) }),
+				parameters: object({ pageId: str({ minLength: 1, description: MEMORY_PAGES_READ_PARAMETERS.pageId }) }),
 				callers: ["tools"],
 				async execute(args, _api, context) {
 					const page = await client.getKnowledgePage(bank, args.pageId, stoppedWith(context));
@@ -585,9 +585,9 @@ export class Hindsight {
 				name: "memory_pages_create",
 				description: MEMORY_PAGES_CREATE_DESCRIPTION,
 				parameters: object({
-					name: str({ minLength: 1, maxLength: 200, description: "The page name." }),
-					sourceQuery: str({ minLength: 1, maxLength: 2_000, description: "The one question the page answers, in words." }),
-					parentId: opt(str({ minLength: 1, description: "Folder id to put the page under. Omit for the root." })),
+					name: str({ minLength: 1, maxLength: 200, description: MEMORY_PAGES_CREATE_PARAMETERS.name }),
+					sourceQuery: str({ minLength: 1, maxLength: 2_000, description: MEMORY_PAGES_CREATE_PARAMETERS.sourceQuery }),
+					parentId: opt(str({ minLength: 1, description: MEMORY_PAGES_CREATE_PARAMETERS.parentId })),
 				}),
 				structuredOutputSchema: object({ id: str(), note: str() }),
 				callers: ["tools"],
@@ -604,8 +604,8 @@ export class Hindsight {
 				name: "memory_pages_create_folder",
 				description: MEMORY_PAGES_CREATE_FOLDER_DESCRIPTION,
 				parameters: object({
-					name: str({ minLength: 1, maxLength: 200, description: "The folder name." }),
-					parentId: opt(str({ minLength: 1, description: "Folder id to nest under. Omit for the root." })),
+					name: str({ minLength: 1, maxLength: 200, description: MEMORY_PAGES_CREATE_FOLDER_PARAMETERS.name }),
+					parentId: opt(str({ minLength: 1, description: MEMORY_PAGES_CREATE_FOLDER_PARAMETERS.parentId })),
 				}),
 				structuredOutputSchema: SHOWN_NODE,
 				callers: ["tools"],
@@ -621,10 +621,10 @@ export class Hindsight {
 				name: "memory_pages_update",
 				description: MEMORY_PAGES_UPDATE_DESCRIPTION,
 				parameters: object({
-					nodeId: str({ minLength: 1, description: "The page or folder id." }),
-					name: opt(str({ minLength: 1, maxLength: 200, description: "New name." })),
-					parentId: opt(str({ minLength: 1, description: "Folder id to move it under." })),
-					sourceQuery: opt(str({ minLength: 1, maxLength: 2_000, description: "New question for a page; rebuilds it." })),
+					nodeId: str({ minLength: 1, description: MEMORY_PAGES_UPDATE_PARAMETERS.nodeId }),
+					name: opt(str({ minLength: 1, maxLength: 200, description: MEMORY_PAGES_UPDATE_PARAMETERS.name })),
+					parentId: opt(str({ minLength: 1, description: MEMORY_PAGES_UPDATE_PARAMETERS.parentId })),
+					sourceQuery: opt(str({ minLength: 1, maxLength: 2_000, description: MEMORY_PAGES_UPDATE_PARAMETERS.sourceQuery })),
 				}),
 				structuredOutputSchema: object({ ...NODE_FIELDS, note: opt(str()) }),
 				callers: ["tools"],
@@ -642,7 +642,7 @@ export class Hindsight {
 			defineTool({
 				name: "memory_pages_delete",
 				description: MEMORY_PAGES_DELETE_DESCRIPTION,
-				parameters: object({ nodeId: str({ minLength: 1, description: "The page or folder id to delete." }) }),
+				parameters: object({ nodeId: str({ minLength: 1, description: MEMORY_PAGES_DELETE_PARAMETERS.nodeId }) }),
 				callers: ["tools"],
 				async execute(args, _api, context) {
 					await client.deleteKnowledgeNode(bank, args.nodeId, stoppedWith(context));

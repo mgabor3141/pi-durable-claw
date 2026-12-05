@@ -197,9 +197,18 @@ export function unknownSizeTooLarge(path: string, maxBytes: number): string {
 
 export const SSH_TOOL_DESCRIPTION =
 	"Run a command on another machine over SSH, from the workspace with its ~/.ssh keys and config. host: what you would pass to ssh (a name from ~/.ssh/config, user@host, or ssh://user@host:port). command: the remote command line, written as you would type it in the remote shell; it reaches that shell as it is, so it needs no extra quoting. No terminal, no stdin, no prompts: a host that asks for a password fails with exit code 255. A host seen for the first time is trusted and its key saved in ~/.ssh/known_hosts; one whose key has changed since fails with exit code 255. Put a secret into the command as ${NAME}; $VAR and ${VAR} otherwise belong to the remote shell. Returns what bash returns: output, exitCode, truncated.";
+export const SSH_PARAMETERS = {
+	host: "As you would pass it to ssh: a name from ~/.ssh/config, user@host, or ssh://user@host:port",
+	command: "The remote command line, as you would type it in the remote shell",
+	timeout: "Timeout in seconds (optional, no default timeout)",
+} as const;
 
 export const MCP_TOOL_DESCRIPTION =
 	"Check and sign in to your MCP servers, which you configure in ~/.mcp.json (Claude Code's format, HTTP servers only); scripts find their tools with searchTools(). status: each server's connection and tool count, and what is wrong with the configuration or a server; call it after editing ~/.mcp.json. login: sign the harness in to a server that uses OAuth (one without an Authorization header); answers a sign-in link; give it to the user (or open it in the browser panel). It answers signedIn instead when the stored sign-in could be renewed without one. When they approve, the browser returns to this harness and the server connects by itself. If their browser cannot reach the harness, ask them to paste the URL it ended on, and pass it as complete's redirectUrl. logout: forget the server's sign-in. Tokens are kept and refreshed by the harness, never shown.";
+export const MCP_PARAMETERS = {
+	server: "The server's name in ~/.mcp.json (login, logout)",
+	redirectUrl: "The URL the user's browser ended on (complete)",
+} as const;
 
 /** The call as a script makes it, `tools.mcp(...)`: `mcp` is a tool only scripts call. */
 export function mcpNeedsSignIn(server: string): string {
@@ -552,6 +561,27 @@ export const BROWSER_NOTES = {
 } as const;
 
 /* -------------------------------------------------------------------------- */
+/* Machines                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export const MACHINE_ADD_TOOL_DESCRIPTION =
+	"Add another machine the harness can reach, or change one, under a name. Returns the harness's public key for it: put that line in ~/.ssh/authorized_keys of the user there (with access you have, or ask the user to). The private key stays with the harness. Then pass machine: name to bash, read, write or edit; the first use asks the user to approve the connection.";
+export const MACHINE_ADD_PARAMETERS = {
+	name: "Lowercase letters, digits and dashes: nas, pi, gpu-box",
+	host: "Host name or address",
+	user: "The user to log in as; default the harness's own, node",
+	port: "SSH port; default 22",
+	cwd: "Where commands start and relative paths resolve; default that user's home",
+} as const;
+export const MACHINE_REMOVE_TOOL_DESCRIPTION = "Remove a machine: the harness's key for it, its trusted host key, its access grants, and its connection.";
+export const MACHINES_LIST_TOOL_DESCRIPTION =
+	"The machines you can use (machine: name on bash, read, write, edit), with their address, access in this thread, and the key line to install.";
+export const COPY_FILE_TOOL_DESCRIPTION =
+	"Copy a file, of any size or kind, between the workspace and a machine, or between machines: from and to are each { path, machine? } (no machine: the workspace). Overwrites the destination; makes its folder. For a folder, tar it first.";
+/** The `machine` parameter `bash`, `read`, `write` and `edit` take when there are machines. */
+export const MACHINE_PARAMETER_DESCRIPTION = "Run it on this machine (machines_list) instead of the workspace";
+
+/* -------------------------------------------------------------------------- */
 /* Memory (Hindsight)                                                         */
 /* -------------------------------------------------------------------------- */
 
@@ -631,6 +661,8 @@ export const MEMORY_NOTES_CONTEXT =
 /** The memory tools' line in the catalog (`## memory`): what they are for as a whole, which every thread sees. */
 export const MEMORY_NAMESPACE_DESCRIPTION =
 	"Long-term memory across conversations, yours to keep in order: search it, correct what is wrong, and keep its wiki of pages current without being asked.";
+/** The thread tools' line in the catalog (`## thread`). */
+export const THREAD_NAMESPACE_DESCRIPTION = "Other agents' threads: start a child or follow up (thread_prompt), wait for, read, search, list and stop threads";
 
 export const MEMORY_PAGES_LIST_DESCRIPTION =
 	"List the memory wiki: its folders and pages, with ids and names. The wiki is yours to keep: each page answers one question, and memory writes it and keeps it current. Look here when a topic comes up, and put it in order when you see a page that doubles another or no longer fits.";
@@ -661,3 +693,23 @@ export const MEMORY_RETAIN_CONTEXT =
 	'Statements a personal agent stored on purpose: a correction of something it remembered wrong or out of date, which replaces what was remembered before, or something worth remembering. "The user" is the person the agent works for; "the agent" is the assistant itself.';
 export const MEMORY_REFLECT_DESCRIPTION =
 	"Ask long-term memory a question that needs reasoning over everything it holds, such as what the user would likely want or how something changed over time. Slower than memory_recall; returns an answer, not the memories.";
+
+/** The memory tools' parameters, by tool. */
+export const MEMORY_RECALL_PARAMETERS = { query: "What to look for, in words.", maxTokens: "How much to return, in tokens. Default 2,048." } as const;
+export const MEMORY_RETAIN_PARAMETERS = { content: "The statements to remember, one per line." } as const;
+export const MEMORY_REFLECT_PARAMETERS = { query: "The question.", context: "What the answer is for." } as const;
+export const MEMORY_PAGES_SEARCH_PARAMETERS = { query: "What to search for.", limit: "How many pages to return. Default 10." } as const;
+export const MEMORY_PAGES_READ_PARAMETERS = { pageId: "The page id from memory_pages_list or memory_pages_search." } as const;
+export const MEMORY_PAGES_CREATE_PARAMETERS = {
+	name: "The page name.",
+	sourceQuery: "The one question the page answers, in words.",
+	parentId: "Folder id to put the page under. Omit for the root.",
+} as const;
+export const MEMORY_PAGES_CREATE_FOLDER_PARAMETERS = { name: "The folder name.", parentId: "Folder id to nest under. Omit for the root." } as const;
+export const MEMORY_PAGES_UPDATE_PARAMETERS = {
+	nodeId: "The page or folder id.",
+	name: "New name.",
+	parentId: "Folder id to move it under.",
+	sourceQuery: "New question for a page; rebuilds it.",
+} as const;
+export const MEMORY_PAGES_DELETE_PARAMETERS = { nodeId: "The page or folder id to delete." } as const;
