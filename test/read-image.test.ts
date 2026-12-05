@@ -163,6 +163,14 @@ it("a file of size 0 that never ends (as in /proc) is read up to a bound, and an
 	}
 });
 
+it("a file over 2 GiB is refused by its size, before any read, in pi-env's words", async () => {
+	let reads = 0;
+	const reader = { info: async () => ({ ok: true, value: { kind: "file", size: 3 * 2 ** 30 } }), read: async () => (reads++, { ok: true, value: new Uint8Array() }), close: async () => {} };
+	const env = { cwd: "/home/agent", openBinaryReader: async () => ({ ok: true, value: reader }) };
+	const said = await readTool().execute({ path: "disk.img" } as never, { ...api("/"), env } as never, BACKGROUND_CONTEXT).then(() => "read", (error: Error) => error.message);
+	expect({ said, reads }).toEqual({ said: "disk.img: File size (3221225472) is greater than 2 GiB", reads: 0 });
+});
+
 it("a file of size 0 is read one piece after another, each where the last ended, as pi's read reads it", async () => {
 	// As a file in /proc gives itself: about a page for each read, whatever is asked. Reads sent ahead at later offsets
 	// made the kernel write such a file out again from its start for each one (/proc/kallsyms: over a minute).

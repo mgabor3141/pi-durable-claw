@@ -184,6 +184,12 @@ export function ownFileNotRead(seconds: number): string {
 /** In place of Browserless's token in an error that quotes the browser's endpoint. */
 export const BROWSERLESS_TOKEN_MARKER = "[Browserless token]";
 
+/** `read`'s answer for a file over 2 GiB, the most it reads whole: pi-env's own words, which `read` gave before it read
+ * through the file it opened. */
+export function fileOver2GiB(path: string, size: number): string {
+	return `${path}: File size (${size}) is greater than 2 GiB`;
+}
+
 /** `read`'s answer for a file whose size is unknown (size 0, as in /proc or /sys) that gave more than it takes of one. */
 export function unknownSizeTooLarge(path: string, maxBytes: number): string {
 	return `${path}: a file of unknown size (as in /proc or /sys) that gave more than ${maxBytes} bytes, so it is not read whole. Read from it with bash, with a bound such as head -c or timeout.`;

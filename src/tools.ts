@@ -2,7 +2,7 @@ import { posix } from "node:path";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { createBashTool, createEditTool, createReadTool, createWriteTool, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import type { ImageContent } from "@earendil-works/pi-ai";
-import { READ_TOOL_DESCRIPTION, SSH_TOOL_DESCRIPTION, unknownSizeTooLarge } from "./prompts.ts";
+import { READ_TOOL_DESCRIPTION, SSH_TOOL_DESCRIPTION, fileOver2GiB, unknownSizeTooLarge } from "./prompts.ts";
 import { num, opt, str, union } from "@earendil-works/pi-schema";
 import { literal, object } from "./schema.ts";
 import { UNKNOWN_SIZE_MAX_BYTES, readRegularFile } from "./workspace.ts";
@@ -54,7 +54,7 @@ export function readTool(images?: ImageProcessor): ToolRegistration {
 			const file = await readRegularFile(env, path, args.path, 2 ** 31 - 1, context);
 			if (!file.ok) throw new Error(`${args.path}: ${file.error.message}`);
 			const bytes = file.value.bytes;
-			if (bytes === undefined) throw new Error(file.value.size > 0 ? `${args.path}: File size (${file.value.size}) is greater than 2 GiB` : unknownSizeTooLarge(args.path, UNKNOWN_SIZE_MAX_BYTES));
+			if (bytes === undefined) throw new Error(file.value.size > 0 ? fileOver2GiB(args.path, file.value.size) : unknownSizeTooLarge(args.path, UNKNOWN_SIZE_MAX_BYTES));
 			if (!isImage(bytes)) {
 				const all = new TextDecoder().decode(bytes);
 				const text = args.offset === undefined && args.limit === undefined ? all : selectLines(all, args.offset, args.limit);
