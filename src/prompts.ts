@@ -160,10 +160,29 @@ export const SECRETS_TOOL_DESCRIPTION =
 export const READ_TOOL_DESCRIPTION =
 	"Read a file from the workspace: text, or an image (jpg, png, gif, webp, bmp). offset (1-based) and limit select lines of a text file. Called directly, you get the text, cut at 2,000 lines or 50 KB, or the image itself. In a script you get { type: \"text\", text } with the whole file, or the image as { type: \"image\", data, mimeType }, which image(result) shows you. An image larger than the model takes is shrunk to fit, with a note of the scale. A file that cannot be read as an image says why, and the call fails.";
 
-/** `read`'s and `summarize`'s answer for a path that names a device, a FIFO or a socket, which would be read without end. */
+/** `read`'s and `summarize`'s answer for a path that names a device or a FIFO, which would be read without end. (A socket
+ * fails to open, with pi-env's own error.) */
 export function notARegularFile(path: string): string {
-	return `${path}: not a regular file (a device, a pipe or a socket), so it is not read. Read from it with bash, with a bound such as head -c or timeout.`;
+	return `${path}: not a regular file (a device or a pipe), so it is not read. Read from it with bash, with a bound such as head -c or timeout.`;
 }
+
+/** `summarize`'s answer for a file over its limit in bytes: `size`, or `undefined` for a file of unknown size that gave
+ * more. */
+export function summarizeFileTooLarge(size: number | undefined, maxChars: number, maxBytes: number): string {
+	return `input is too large (${size ?? `more than ${maxBytes}`} bytes; max ${maxChars} chars, at most ${maxBytes} bytes)`;
+}
+
+/** Why a workspace file the harness reads for itself (`~/.mcp.json`, AGENTS.md, a SKILL.md) was not read; `mcp`'s status
+ * shows it after the path. */
+export function ownFileTooLarge(size: number, maxBytes: number): string {
+	return `too large (${size} bytes; max ${maxBytes})`;
+}
+export function ownFileNotRead(seconds: number): string {
+	return `not read within ${seconds} s`;
+}
+
+/** In place of Browserless's token in an error that quotes the browser's endpoint. */
+export const BROWSERLESS_TOKEN_MARKER = "[Browserless token]";
 
 /** `read`'s answer for a file whose size is unknown (size 0, as in /proc or /sys) that gave more than it takes of one. */
 export function unknownSizeTooLarge(path: string, maxBytes: number): string {

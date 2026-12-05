@@ -49,7 +49,7 @@ describe("summarize", () => {
 			throw new Error("read");
 		};
 		const tool = summarizeTools()[0]!;
-		await expect((tool as any).execute({ path: "/home/agent/huge.log" }, api, context)).rejects.toThrow("input is too large (600001 bytes; max 200000 chars)");
+		await expect((tool as any).execute({ path: "/home/agent/huge.log" }, api, context)).rejects.toThrow("input is too large (600001 bytes; max 200000 chars, at most 600000 bytes)");
 	});
 
 	it("still takes a file of up to 3 bytes for each character allowed, which may be within the limit as text", async () => {
@@ -68,7 +68,7 @@ describe("summarize", () => {
 			const tool = summarizeTools()[0]!;
 			const summarizing = (tool as any).execute({ path: join(dir, "pipe") }, { ...api, env: workspace.env }, context).then(() => "summarized", (error: Error) => error.message);
 			expect(await Promise.race([summarizing, new Promise((resolve) => setTimeout(() => resolve("still reading"), 2_000))])).toBe(
-				`${join(dir, "pipe")}: not a regular file (a device, a pipe or a socket), so it is not read. Read from it with bash, with a bound such as head -c or timeout.`,
+				`${join(dir, "pipe")}: not a regular file (a device or a pipe), so it is not read. Read from it with bash, with a bound such as head -c or timeout.`,
 			);
 		} finally {
 			pipe.release();
@@ -85,7 +85,7 @@ describe("summarize", () => {
 			const tool = summarizeTools()[0]!;
 			const summarize = (path: string) => (tool as any).execute({ path }, { ...api, env: workspace.env }, context).then(() => "summarized", (error: Error) => error.message);
 			// Before, /proc/self/pagemap (about 256 GB) was read until this abort.
-			expect(await summarize("/proc/self/pagemap")).toBe("input is too large (more than 600000 bytes; max 200000 chars)");
+			expect(await summarize("/proc/self/pagemap")).toBe("input is too large (more than 600000 bytes; max 200000 chars, at most 600000 bytes)");
 			expect(await summarize("/proc/self/status")).toBe("summarized");
 			expect(seen()).toContain("Name:");
 		} finally {

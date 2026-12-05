@@ -2,7 +2,7 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { TextGenerationModel } from "@mgabor3141/pi-durable-t3";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { SUMMARIZE_DEFAULT_INSTRUCTION, SUMMARIZE_INSTRUCTION_DESCRIPTION, SUMMARIZE_PATH_DESCRIPTION, SUMMARIZE_SYSTEM_PROMPT, SUMMARIZE_TEXT_DESCRIPTION, SUMMARIZE_TOOL_DESCRIPTION, summarizePrompt } from "./prompts.ts";
+import { SUMMARIZE_DEFAULT_INSTRUCTION, SUMMARIZE_INSTRUCTION_DESCRIPTION, SUMMARIZE_PATH_DESCRIPTION, SUMMARIZE_SYSTEM_PROMPT, SUMMARIZE_TEXT_DESCRIPTION, SUMMARIZE_TOOL_DESCRIPTION, summarizeFileTooLarge, summarizePrompt } from "./prompts.ts";
 import { opt, str } from "@earendil-works/pi-schema";
 import { object } from "./schema.ts";
 import { readRegularFile } from "./workspace.ts";
@@ -41,7 +41,7 @@ export function summarizeTools(late: { readonly bridge?: { textGenerationModel()
 					// is unknown (0, as in /proc), once more than that came.
 					const file = await readRegularFile(env, args.path, args.path, 3 * MAX_INPUT_CHARS, context);
 					if (!file.ok) throw new Error(file.error.message);
-					if (file.value.bytes === undefined) throw new Error(`input is too large (${file.value.size > 0 ? file.value.size : `more than ${3 * MAX_INPUT_CHARS}`} bytes; max ${MAX_INPUT_CHARS} chars)`);
+					if (file.value.bytes === undefined) throw new Error(summarizeFileTooLarge(file.value.size > 0 ? file.value.size : undefined, MAX_INPUT_CHARS, 3 * MAX_INPUT_CHARS));
 					// `ignoreBOM`: the text as `readTextFile` gave it, a byte-order mark included.
 					input = new TextDecoder("utf-8", { ignoreBOM: true }).decode(file.value.bytes);
 				}

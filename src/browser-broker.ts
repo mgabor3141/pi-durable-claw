@@ -6,6 +6,7 @@ import { classifyChallenge, pageSignals, type Challenge } from "./browser-challe
 import { watchPage } from "./browser-page.ts";
 import { DomainLedger, type LedgerOutcome } from "./browser-ledger.ts";
 import { assertFetchableUrl } from "./web.ts";
+import { BROWSERLESS_TOKEN_MARKER } from "./prompts.ts";
 
 /**
  * The one owner of the harness's browser connection.
@@ -414,7 +415,7 @@ export class BrowserBroker {
 		// As the endpoint itself writes it, which is what Playwright quotes: "+" for a space, a lower-case escape.
 		const written = /[?&]token=([^&#]*)/.exec(this.#endpoint)?.[1] ?? token;
 		let result = text;
-		for (const form of new Set([written, token, encodeURIComponent(token), new URLSearchParams({ token }).toString().slice("token=".length)])) result = result.split(form).join("[Browserless token]");
+		for (const form of new Set([written, token, encodeURIComponent(token), new URLSearchParams({ token }).toString().slice("token=".length)])) result = result.split(form).join(BROWSERLESS_TOKEN_MARKER);
 		return result;
 	}
 

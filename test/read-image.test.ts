@@ -136,7 +136,7 @@ it("a device or a FIFO is refused by name, not read without end", async () => {
 			new Promise((resolve) => setTimeout(() => resolve("still reading"), 2_000)),
 		]);
 	try {
-		expect(await read("pipe")).toBe("pipe: not a regular file (a device, a pipe or a socket), so it is not read. Read from it with bash, with a bound such as head -c or timeout.");
+		expect(await read("pipe")).toBe("pipe: not a regular file (a device or a pipe), so it is not read. Read from it with bash, with a bound such as head -c or timeout.");
 		// /dev/zero would be the same, and without end; /dev/null ends at once, so it shows the refusal safely.
 		expect(await read("/dev/null")).toMatch(/^\/dev\/null: not a regular file/);
 	} finally {

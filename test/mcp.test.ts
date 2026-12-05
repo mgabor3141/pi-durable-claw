@@ -192,7 +192,7 @@ describe("~/.mcp.json in the workspace", () => {
 		await truncate(path, 32 * 1024 * 1024);
 		try {
 			await manager.load();
-			expect(warnings).toEqual([{ message: "MCP configuration unreadable", fields: { errors: [`${path}: larger than 1048576 bytes (33554432)`] } }]);
+			expect(warnings).toEqual([{ message: "MCP configuration unreadable", fields: { errors: [`${path}: too large (33554432 bytes; max 1048576)`] } }]);
 		} finally {
 			await close();
 		}

@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { FileError, FileSystem, Result } from "@earendil-works/pi-durable/env";
-import { notARegularFile } from "./prompts.ts";
+import { notARegularFile, ownFileNotRead, ownFileTooLarge } from "./prompts.ts";
 import { HostKeyUnknownError, RemoteExecutionEnv, acceptHostKey, connectSsh, scanHostKey, type Connection, type SshTarget } from "@earendil-works/pi-env";
 
 /** The workspace's one user and its home, where the agent works: its files, AGENTS.md, skills, `~/.mcp.json`. */
@@ -92,7 +92,7 @@ export const PROMPT_FILE_TIMEOUT_MS = 30_000;
  * it does, a read of the same path fails at once (`overdueReads`).
  */
 export async function readOwnFile(files: Pick<FileSystem, "openBinaryReader">, path: string, context: Context, timeoutMs = OWN_FILE_TIMEOUT_MS): Promise<Result<string, { code: string; message: string }>> {
-	const notRead = { ok: false, error: { code: "unknown", message: `not read within ${timeoutMs / 1000} s` } } as const;
+	const notRead = { ok: false, error: { code: "unknown", message: ownFileNotRead(timeoutMs / 1000) } } as const;
 	const overdue = overdueReads.get(files) ?? new Set<string>();
 	overdueReads.set(files, overdue);
 	if (overdue.has(path)) return notRead;
@@ -102,7 +102,7 @@ export async function readOwnFile(files: Pick<FileSystem, "openBinaryReader">, p
 		try {
 			const info = await opened.value.info(context);
 			if (!info.ok) return info;
-			if (info.value.size > OWN_FILE_MAX_BYTES) return { ok: false, error: { code: "invalid", message: `larger than ${OWN_FILE_MAX_BYTES} bytes (${info.value.size})` } };
+			if (info.value.size > OWN_FILE_MAX_BYTES) return { ok: false, error: { code: "invalid", message: ownFileTooLarge(info.value.size, OWN_FILE_MAX_BYTES) } };
 			const bytes = await opened.value.read(0, info.value.size, context);
 			// `ignoreBOM`: the text as `readTextFile` gives it, a byte-order mark included.
 			return bytes.ok ? { ok: true, value: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.value) } : bytes;
