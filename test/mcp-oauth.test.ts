@@ -14,6 +14,7 @@ import { fakeMcpServer } from "./fixtures/mcp-http-server.ts";
 import { McpManager } from "../src/mcp/manager.ts";
 import { McpOAuth } from "../src/mcp/oauth.ts";
 import { SecretStore } from "../src/secrets.ts";
+import { structuredOf } from "./structured.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -46,7 +47,8 @@ it("signs in through mcp, connects, refreshes by itself, and keeps tokens out of
 	expect(manager.problems()).toEqual([expect.stringContaining('call tools.mcp({ action: "login", server: "docs" })')]);
 
 	const tool = manager.extension().tools!.find((candidate) => candidate.name === "mcp")!;
-	const run = async (args: unknown) => JSON.parse(((await tool.execute(args as never, {} as never, {} as never)) as { output: { text: string }[] }).output[0]!.text);
+	// A script gets each answer as the value, the same as the JSON text.
+	const run = async (args: unknown) => structuredOf(tool, await tool.execute(args as never, {} as never, {} as never)) as Record<string, string>;
 	const login = await run({ action: "login", server: "docs" });
 	expect(login.redirectUri).toBe("http://127.0.0.1:4999/host/oauth/callback");
 	expect(new URL(login.signInUrl).origin).toBe(base);
@@ -134,7 +136,8 @@ it("a sign-in is not sent to another URL the server's name is given: the agent w
 	cleanup.push(() => manager.close());
 	await manager.start();
 	const tool = manager.extension().tools!.find((candidate) => candidate.name === "mcp")!;
-	const run = async (args: unknown) => JSON.parse(((await tool.execute(args as never, {} as never, {} as never)) as { output: { text: string }[] }).output[0]!.text);
+	// A script gets each answer as the value, the same as the JSON text.
+	const run = async (args: unknown) => structuredOf(tool, await tool.execute(args as never, {} as never, {} as never)) as Record<string, string>;
 
 	// The user signs in to the real server.
 	const login = await run({ action: "login", server: "docs" });

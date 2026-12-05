@@ -39,7 +39,7 @@ import { defineTool } from "@earendil-works/pi-durable";
 import { abortable } from "@mgabor3141/pi-durable-t3";
 import { mcpServersSection, type McpServerSummary } from "./section.ts";
 import { createMcpToolName, createMcpToolRegistration } from "./tools.ts";
-import { opt, str, union } from "@earendil-works/pi-schema";
+import { arr, int, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import { literal, object } from "../schema.ts";
 
 export interface McpLogger {
@@ -196,6 +196,16 @@ export class McpManager {
 
 	/** `mcp`: the servers' status; start a sign-in, finish one from a pasted URL, or sign out. */
 	private tool() {
+		// What each action answers, as its JSON text and as the value a script gets: status; complete; logout; a sign-in
+		// renewed without the user; a sign-in started.
+		const serverStatus = { status: opt(str()), error: opt(str()) };
+		const result = union([
+			object({ config: str(), problems: arr(str()), servers: arr(object({ name: str(), namespace: str(), status: str(), error: opt(str()), tools: int() })) }),
+			object({ server: str(), ...serverStatus }),
+			object({ server: str(), signedOut: literal(true), ...serverStatus }),
+			object({ server: str(), signedIn: literal(true), ...serverStatus }),
+			object({ server: str(), signInUrl: str(), redirectUri: str() }),
+		]);
 		return defineTool({
 			name: "mcp",
 			description: MCP_TOOL_DESCRIPTION,
@@ -204,9 +214,10 @@ export class McpManager {
 				server: opt(str({ description: "The server's name in ~/.mcp.json (login, logout)" })),
 				redirectUrl: opt(str({ description: "The URL the user's browser ended on (complete)" })),
 			}),
+			structuredOutputSchema: result,
 			callers: ["tools"],
 			execute: async (args) => {
-				const answer = (value: unknown) => ({ output: [{ type: "text" as const, text: JSON.stringify(value) }] });
+				const answer = (value: Static<typeof result>) => ({ output: [{ type: "text" as const, text: JSON.stringify(value) }], structuredOutput: value });
 				if (args.action === "status") return answer(await this.report());
 				const oauth = this.options.oauth;
 				if (oauth === undefined) throw new Error("OAuth sign-in is not configured on this harness");
