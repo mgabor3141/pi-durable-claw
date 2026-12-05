@@ -130,20 +130,6 @@ describe("web_fetch's result", () => {
 			output: [{ type: "text", text: 'Final URL: https://example.com/end\n\n<untrusted-web-page source="https://example.com/end">\n# Moved\n</untrusted-web-page>' }],
 		});
 	});
-
-	it("names the page's HTTP status when the browser fallback read it and it was not 200; the reader reports none", async () => {
-		vi.stubGlobal("fetch", fakeFetch(async () => response({ detail: "upstream returned 403" }, 502)));
-		let status = 0;
-		const [tool] = webTools({
-			readerUrl: READER,
-			browserFallback: { fetchPage: async (url) => ({ ok: true, outcome: "ok", url, domain: "example.com", finalUrl: "https://example.com/next", status, title: "T", html: "", text: "words", ms: 1 }) },
-		});
-		const page = '<untrusted-web-page source="https://example.com/next">\nwords\n</untrusted-web-page>';
-		status = 203;
-		expect(await run(tool, "https://example.com/")).toEqual({ output: [{ type: "text", text: `Final URL: https://example.com/next\nHTTP status: 203\n\n${page}` }] });
-		// 0 is a page the browser saw no response for: nothing is known, so nothing is said.
-		for (status of [200, 0]) expect(await run(tool, "https://example.com/")).toEqual({ output: [{ type: "text", text: `Final URL: https://example.com/next\n\n${page}` }] });
-	});
 });
 
 describe("tool registration", () => {

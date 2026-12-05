@@ -348,11 +348,8 @@ export function untrusted(label: string, source: string, content: string): strin
 }
 
 /** `web_fetch`'s result. The lines above the page are the harness's own words, so they stand outside the block. */
-export function webPagePrompt(source: string, markdown: string, notes: { readonly finalUrl?: string; readonly status?: number }): string {
-	const lines = [
-		...(notes.finalUrl === undefined ? [] : [`Final URL: ${notes.finalUrl}`]),
-		...(notes.status === undefined ? [] : [`HTTP status: ${String(notes.status)}`]),
-	];
+export function webPagePrompt(source: string, markdown: string, notes: { readonly finalUrl?: string }): string {
+	const lines = notes.finalUrl === undefined ? [] : [`Final URL: ${notes.finalUrl}`];
 	return (lines.length === 0 ? "" : `${lines.join("\n")}\n\n`) + untrusted("web-page", source, markdown);
 }
 

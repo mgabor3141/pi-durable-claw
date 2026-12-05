@@ -74,11 +74,6 @@ export interface WebFetchOutput {
 	readonly finalUrl: string;
 	/** The complete page Markdown; the codemode output limit decides what reaches the model. */
 	readonly markdown: string;
-	/**
-	 * The page's HTTP status, where the path knows it: the browser fallback does (0: it saw no response), the reader
-	 * reports none.
-	 */
-	readonly status?: number;
 }
 
 export interface WebRequestOptions {
@@ -359,7 +354,7 @@ export async function fetchWithFallback(readerUrl: string, value: string, fallba
 		assertFetchableUrl(read.finalUrl);
 		const markdown = read.text.trim();
 		if (markdown === "") throw new Error(`${(error as Error).message}; in the browser: the page has no text`);
-		return { url, finalUrl: read.finalUrl, markdown, status: read.status };
+		return { url, finalUrl: read.finalUrl, markdown };
 	}
 }
 
@@ -376,8 +371,7 @@ function fetchTool(readerUrl: string, fallback?: BrowserPageReader): ToolRegistr
 				const page = await fetchWithFallback(readerUrl, args.url, fallback, { signal: context.abortSignal });
 				// Parsed again so that a reader's unnormalized URL ("https://x.com" for "https://x.com/") is no move.
 				const finalUrl = new URL(page.finalUrl).href;
-				const status = page.status === undefined || page.status === 0 || page.status === 200 ? {} : { status: page.status };
-				const text = webPagePrompt(page.finalUrl, page.markdown, { ...(finalUrl === page.url ? {} : { finalUrl }), ...status });
+				const text = webPagePrompt(page.finalUrl, page.markdown, finalUrl === page.url ? {} : { finalUrl });
 				return { output: [{ type: "text", text }] };
 			},
 		});
