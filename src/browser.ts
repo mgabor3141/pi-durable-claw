@@ -112,8 +112,11 @@ interface BrowserSession {
 	closed: boolean;
 	/** The page's own DevTools session, for what Playwright does not offer: the view's size and a scaled screenshot of it. */
 	devtools: Promise<CDPSession> | undefined;
-	/** The view's size in the last screenshot of the view: a point is refused once the view is no longer that size. */
-	shownView: ViewSize | undefined;
+	/**
+	 * The view's size in the last screenshot of the view, and the image's: a point is a pixel of that image, and is refused
+	 * once the view is no longer that size.
+	 */
+	shownView: (ViewSize & { readonly image: ViewSize }) | undefined;
 	/** What takes the downloads of the page's current browser_act call, on the page's one DevTools session. */
 	catcher: DownloadCatcher | undefined;
 }
@@ -419,7 +422,8 @@ export class BrowserSessions {
 	/**
 	 * The whole page, or only the view: one image pixel per CSS pixel, so that a point in the image is the point the
 	 * pointer actions take, unless the view is larger than every model takes an image (`fitForModels`). Then the browser
-	 * draws it smaller and `scale` says by how much; the model divides by it. The harness does not shrink it again
+	 * draws it smaller and `scale` says by how much; the pointer actions take the image's pixels and map them back
+	 * (`pointIn`), since a model points at what it sees. The harness does not shrink it again
 	 * (`images.ts` only shrinks images over 2000x2000), and no model's provider does either.
 	 */
 	async screenshot(conversationId: ConversationId, sessionId: string, options: { view?: boolean } = {}): Promise<BrowserScreenshot> {
@@ -436,7 +440,7 @@ export class BrowserSessions {
 			});
 			const png = Buffer.from(shot.data, "base64");
 			const drawn = imageSize(png);
-			session.shownView = { width: view.width, height: view.height };
+			session.shownView = { width: view.width, height: view.height, image: drawn ?? fitted };
 			return { png, view: { width: view.width, height: view.height, scale: drawn === undefined ? scale : Math.round((drawn.width / view.width) * 1000) / 1000 } };
 		});
 	}
@@ -550,15 +554,19 @@ export class BrowserSessions {
 	}
 
 	/**
-	 * A point of the view, checked before the pointer goes there: inside the view, and the view still the size of the last
-	 * screenshot of it. The user's Browser panel sets the view's size, and resizing the panel changes it at any time; a
-	 * point read off a screenshot of another size would land on something else.
+	 * A point of the last screenshot of the view (of the view itself before one), checked before the pointer goes there,
+	 * and its place in the view: inside the image, and the view still the size it was then. The user's Browser panel sets
+	 * the view's size, and resizing the panel changes it at any time; a point read off a screenshot of another size would
+	 * land on something else.
 	 */
-	private async pointIn(session: BrowserSession, x: number, y: number): Promise<void> {
+	private async pointIn(session: BrowserSession, x: number, y: number): Promise<{ x: number; y: number }> {
 		const view = await viewOf(session);
 		const shown = session.shownView;
 		if (shown !== undefined && (shown.width !== view.width || shown.height !== view.height)) throw new Error(browserViewChanged(shown, view));
-		if (x < 0 || y < 0 || x >= view.width || y >= view.height) throw new Error(browserPointOutside(x, y, view));
+		// A point is a pixel of that screenshot: the model points at what it sees. Drawn smaller, it maps back to the view.
+		const image = shown?.image ?? view;
+		if (x < 0 || y < 0 || x >= image.width || y >= image.height) throw new Error(browserPointOutside(x, y, image));
+		return { x: (x * view.width) / image.width, y: (y * view.height) / image.height };
 	}
 
 	private async perform(session: BrowserSession, action: BrowserAction, workspace: WorkspaceFiles | undefined): Promise<unknown> {
@@ -600,28 +608,32 @@ export class BrowserSessions {
 			case "reload":
 				await page.reload({ waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
 				return;
-			case "click_at":
-				await this.pointIn(session, action.x, action.y);
-				await page.mouse.click(action.x, action.y, { button: action.button ?? "left", clickCount: action.clicks ?? 1 });
+			case "click_at": {
+				const at = await this.pointIn(session, action.x, action.y);
+				await page.mouse.click(at.x, at.y, { button: action.button ?? "left", clickCount: action.clicks ?? 1 });
 				return;
-			case "move_to":
-				await this.pointIn(session, action.x, action.y);
-				await page.mouse.move(action.x, action.y);
+			}
+			case "move_to": {
+				const at = await this.pointIn(session, action.x, action.y);
+				await page.mouse.move(at.x, at.y);
 				return;
-			case "drag":
-				await this.pointIn(session, action.x, action.y);
-				await this.pointIn(session, action.toX, action.toY);
-				await page.mouse.move(action.x, action.y);
+			}
+			case "drag": {
+				const from = await this.pointIn(session, action.x, action.y);
+				const to = await this.pointIn(session, action.toX, action.toY);
+				await page.mouse.move(from.x, from.y);
 				await page.mouse.down();
 				// In steps, as a hand moves: a page that follows the pointer sees it travel, not jump.
-				await page.mouse.move(action.toX, action.toY, { steps: 10 });
+				await page.mouse.move(to.x, to.y, { steps: 10 });
 				await page.mouse.up();
 				return;
-			case "wheel":
-				await this.pointIn(session, action.x, action.y);
-				await page.mouse.move(action.x, action.y);
+			}
+			case "wheel": {
+				const at = await this.pointIn(session, action.x, action.y);
+				await page.mouse.move(at.x, at.y);
 				await page.mouse.wheel(action.deltaX ?? 0, action.deltaY ?? 0);
 				return;
+			}
 			case "type":
 				await page.keyboard.type(action.text);
 				return;
@@ -659,10 +671,10 @@ export class BrowserSessions {
 			}
 		}
 		// Anything else is clicked, as a person would, and the chooser it opens gets the files instead of a dialog.
-		if (point !== undefined) await this.pointIn(session, point.x, point.y);
+		const at = point === undefined ? undefined : await this.pointIn(session, point.x, point.y);
 		const chooser = page.waitForEvent("filechooser", { timeout });
 		chooser.catch(() => undefined);
-		if (point !== undefined) await page.mouse.click(point.x, point.y);
+		if (at !== undefined) await page.mouse.click(at.x, at.y);
 		else await page.click(action.selector!, { timeout });
 		const opened = await chooser.catch(() => undefined);
 		if (opened === undefined) throw new Error(browserNoFileChooser(timeout));

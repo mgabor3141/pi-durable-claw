@@ -310,7 +310,7 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 		expect(await logOf(sessions, page.sessionId)).toContain("click near 0");
 	});
 
-	it("a view larger than every model takes is drawn smaller, and the scale maps a point of the image back to the target", async () => {
+	it("a view larger than every model takes is drawn smaller, and a point read off the image is mapped back to the target", async () => {
 		const sessions = new BrowserSessions(() => bridge);
 		const page = await sessions.open(THREAD, { url: site("/targets") });
 		await resize(opened.at(-1)!, 1920, 1080);
@@ -320,12 +320,14 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 		expect(drawn).toEqual(fitForModels(width, 1080));
 		expect(drawn.width).toBeLessThan(1_500);
 		expect(shot.view).toEqual({ width, height: 1080, scale: Math.round((drawn.width / width) * 1000) / 1000 });
-		// The target's middle where the image shows it, divided by the scale as the note says.
+		// The target's middle where the image shows it, given as it is: the model points at what it sees.
 		const scale = shot.view!.scale;
 		const seen = { x: Math.round(310 * scale), y: Math.round(210 * scale) };
 		expect(seen.x).toBeLessThan(300);
-		await sessions.act(THREAD, page.sessionId, [{ action: "click_at", x: seen.x / scale, y: seen.y / scale }]);
+		await sessions.act(THREAD, page.sessionId, [{ action: "click_at", x: seen.x, y: seen.y }]);
 		expect(await logOf(sessions, page.sessionId)).toContain("click near 0");
+		// Inside the view but outside the image: not a point of what the model saw.
+		await expect(sessions.act(THREAD, page.sessionId, [{ action: "click_at", x: drawn.width + 5, y: 10 }])).rejects.toThrow(browserPointOutside(drawn.width + 5, 10, drawn));
 	});
 
 	describe("attaching files from the workspace", () => {

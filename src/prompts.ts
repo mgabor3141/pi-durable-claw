@@ -409,7 +409,7 @@ export const BROWSER_OPEN_TOOL_DESCRIPTION =
 export const BROWSER_ACT_TOOL_DESCRIPTION =
 	"Run actions in an open browser page, by CSS selector or at a point of the view, attach workspace files to it, then return the page text; files it downloads are saved in the workspace. " +
 	"By CSS selector: click, fill, select and wait_for take a selector, press a key and an optional selector; goto, back, forward, reload, wait and evaluate take none. " +
-	"At a point: click_at (button left, right or middle; clicks 1 or 2), move_to, drag (from x, y to toX, toY) and wheel (deltaX, deltaY in pixels, down and right positive) take x and y in CSS pixels of the view from its top left, which are the pixels of browser_screenshot with view: true and what getBoundingClientRect gives. " +
+	"At a point: click_at (button left, right or middle; clicks 1 or 2), move_to, drag (from x, y to toX, toY) and wheel (deltaX, deltaY in pixels, down and right positive) take x and y in pixels of your last browser_screenshot with view: true, from its top left: the view's CSS pixels, as getBoundingClientRect gives them in the top document, unless that screenshot's `scale` is under 1, when they are the image's pixels and are mapped back to the view. " +
 	"A point outside the view is refused, and so is every point once the view is no longer the size of your last screenshot of it (the user can resize the Browser panel): take a new one. Scrolling moves what is under a point, so take a new screenshot after a wheel before you click. " +
 	"type sends text as key presses to whatever has focus, such as a field you clicked. " +
 	`attach gives workspace files (paths as read takes them; up to 10, ${String(MAX_ATTACH_FILE_MB)} MB each and ${String(MAX_ATTACH_MB)} MB together) to the page: with selector, to a file input (hidden or not) or its label, or by clicking what opens a file chooser; with x and y, by clicking that point. It waits 15 s and a second more for each MB, unless you give timeoutMs. ` +
@@ -425,7 +425,7 @@ export const BROWSER_SNAPSHOT_TOOL_DESCRIPTION =
 
 export const BROWSER_SCREENSHOT_TOOL_DESCRIPTION =
 	"Take a PNG screenshot of the whole page, or with view: true of only the view, whose points browser_act can click, and return an image block; call image(shot) in the same script to attach it. " +
-	"With view: true the image is what the Browser panel shows, one pixel per CSS pixel, and `view` gives the view's width and height in CSS pixels and `scale`: 1, or, for a view larger than every model takes an image, how much smaller the browser drew it (divide a point you read off the image by it before you give it to browser_act). " +
+	"With view: true the image is what the Browser panel shows, one pixel per CSS pixel, and `view` gives the view's width and height in CSS pixels and `scale`: 1, or, for a view larger than every model takes an image, how much smaller the browser drew it. Give browser_act a point as you read it off the image; multiply a point from getBoundingClientRect by `scale` first. " +
 	"A whole-page image is in page coordinates, not the view's.";
 
 export const BROWSER_CLOSE_TOOL_DESCRIPTION =
@@ -436,7 +436,7 @@ export const BROWSER_SCREENSHOT_NOTE = "Screenshot ready; call image(shot) to at
 export function browserViewScreenshotNote(view: { readonly width: number; readonly height: number; readonly scale: number }): string {
 	const size = `${String(view.width)}x${String(view.height)}`;
 	if (view.scale === 1) return `Screenshot of the view ready; call image(shot) to attach it. The view is ${size} CSS pixels, as is the image: a point in the image is the point to give browser_act.`;
-	return `Screenshot of the view ready; call image(shot) to attach it. The view is ${size} CSS pixels; the image is drawn at ${String(view.scale)} of that size, so divide a point you read off the image by ${String(view.scale)} before you give it to browser_act.`;
+	return `Screenshot of the view ready; call image(shot) to attach it. The view is ${size} CSS pixels; the image is drawn at ${String(view.scale)} of that size. Give browser_act a point as you read it off the image: it maps it back to the view.`;
 }
 export const browserAttachTarget = "attach needs either a selector (a file input, its label, or what opens a file chooser when clicked) or a point (x and y), not both. Nothing was attached.";
 export const browserNoWorkspace = "This call has no workspace, so no file can be attached or downloaded.";
@@ -474,7 +474,7 @@ export const BROWSER_DOWNLOAD_ERRORS = {
 	refetch: (why: string) => `the browser could not fetch it again (${why}); nothing was kept`,
 } as const;
 export function browserPointOutside(x: number, y: number, view: { readonly width: number; readonly height: number }): string {
-	return `the point (${String(x)}, ${String(y)}) is outside the view, which is ${String(view.width)}x${String(view.height)} CSS pixels from (0, 0) at its top left. Nothing was done. Scroll with a wheel action to bring what you want into the view, then take a new screenshot of it.`;
+	return `the point (${String(x)}, ${String(y)}) is outside the view, which is ${String(view.width)}x${String(view.height)} pixels as a screenshot of it with view: true shows it, from (0, 0) at its top left. Nothing was done. Scroll with a wheel action to bring what you want into the view, then take a new screenshot of it.`;
 }
 export function browserViewChanged(shown: { readonly width: number; readonly height: number }, now: { readonly width: number; readonly height: number }): string {
 	return `the view is now ${String(now.width)}x${String(now.height)} CSS pixels, but your last screenshot of it was ${String(shown.width)}x${String(shown.height)} (the user resized the Browser panel, or the page changed it): a point from that screenshot may now be over something else. Nothing was done. Take a new screenshot with view: true and read the point off it.`;
