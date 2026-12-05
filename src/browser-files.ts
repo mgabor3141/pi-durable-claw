@@ -1,4 +1,4 @@
-import type { Context } from "@earendil-works/chord/context";
+import { withoutAbortSignal, type Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { CDPSession, Download, Page } from "playwright-core";
 import { BROWSER_DOWNLOAD_ERRORS, MAX_ATTACH_FILE_MB, MAX_ATTACH_MB, MAX_DOWNLOAD_MB, browserAttachNotAFile, browserAttachTooLarge, browserAttachTooMuch } from "./prompts.ts";
@@ -246,7 +246,8 @@ export class DownloadFolder {
 		} catch (error) {
 			return { ...told, error: error instanceof DownloadFailure ? error.message : BROWSER_DOWNLOAD_ERRORS.unsaved(error instanceof Error ? error.message : String(error)) };
 		} finally {
-			if (partial !== undefined) await env.remove(partial, { force: true }, context).catch(() => undefined);
+			// Also when the thread was stopped: an aborted context makes every file operation fail, the cleanup too.
+			if (partial !== undefined) await env.remove(partial, { force: true }, withoutAbortSignal(context)).catch(() => undefined);
 			if (held !== undefined) WRITING.delete(held);
 		}
 	}

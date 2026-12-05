@@ -6,13 +6,13 @@ import { mkdtemp, readdir, readFile, rm, truncate, writeFile } from "node:fs/pro
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { AddressInfo } from "node:net";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { BrowserSessions, browserTools, type SharedBrowserProvider } from "../src/browser.ts";
-import type { WorkspaceFiles } from "../src/browser-files.ts";
+import { DownloadFolder, type WorkspaceFiles } from "../src/browser-files.ts";
 import { fitForModels, imageSize } from "../src/images.ts";
 import { BROWSER_DOWNLOAD_ERRORS, BROWSER_NOTES, browserAttachTarget, browserAttachTooLarge, browserAttachTooMuch, browserNoFileChooser, browserPointOutside, browserViewChanged } from "../src/prompts.ts";
 import { CHROMIUM, launchChromium, type LaunchedChromium } from "./fixtures/chromium.ts";
@@ -25,6 +25,23 @@ describe("the size a screenshot of the view is drawn at", () => {
 		expect(fitForModels(1920, 1080)).toEqual({ width: 1456, height: 819 });
 		expect(fitForModels(1075, 1520)).toEqual({ width: 924, height: 1307 });
 		expect(fitForModels(400, 3000).height).toBeLessThanOrEqual(1568);
+	});
+});
+
+describe("a download's file in the workspace", () => {
+	it("a download stopped with its thread leaves no half file", async () => {
+		const home = await mkdtemp(join(tmpdir(), "claw-browser-files-"));
+		try {
+			const { context, cancel } = withCancel(BACKGROUND_CONTEXT);
+			const folder = new DownloadFolder({ env: new NodeExecutionEnv({ cwd: home }), context }, "stopped");
+			let pieces = 0;
+			// The thread is stopped while the second piece arrives: the half file is written by then.
+			const outcome = await folder.save({ url: "http://shop.test/a.bin", name: "a.bin" }, async () => ((pieces += 1) === 2 ? (cancel(), Buffer.alloc(10)) : Buffer.alloc(10)), Date.now() + 10_000);
+			expect(outcome.error).toMatch(/^it could not be saved: /u);
+			expect(await readdir(join(home, "stopped"))).toEqual([]);
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
 	});
 });
 
