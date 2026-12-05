@@ -1,6 +1,6 @@
 // The harness's secrets: substituted where a tool runs (exported to a shell command instead), scrubbed from what the
 // tool returns and streams, kept owner-only on disk.
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
@@ -100,6 +100,13 @@ it("scripts list, set and delete secrets by name", async () => {
 	expect(await run({ action: "set", name: "OPENAI_API_KEY", value: "sk-test-abcdefgh" })).toEqual({ saved: "OPENAI_API_KEY" });
 	expect(secrets.get("OPENAI_API_KEY")).toBe("sk-test-abcdefgh");
 	expect(await run({ action: "delete", name: "PIN" })).toEqual({ deleted: true });
+});
+
+it("lists a secret that secrets.json keeps without updatedAt, as a file edited by hand does", async () => {
+	const { path } = await store();
+	await writeFile(path, JSON.stringify({ secrets: { HAND_WRITTEN: { value: "by hand" } } }));
+	const tool = secretsTool(new SecretStore(path));
+	expect(structuredOf(tool, await tool.execute({ action: "list" } as never, {} as never, {} as never))).toEqual({ secrets: [{ name: "HAND_WRITTEN" }] });
 });
 
 it("schedule_task gets a webhook's signing secret by name, and a prompt that names a secret keeps the name", async () => {

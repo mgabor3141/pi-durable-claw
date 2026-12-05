@@ -262,7 +262,7 @@ export function withSecretsKeptOut(tool: ToolRegistration, store: SecretStore): 
 }
 
 /** What `secrets` answers, by action, as its text and as the value a script gets. */
-const SECRETS_RESULT = union([object({ secrets: arr(object({ name: str(), updatedAt: str() })) }), object({ deleted: bool() }), object({ saved: str() })]);
+const SECRETS_RESULT = union([object({ secrets: arr(object({ name: str(), updatedAt: opt(str()) })) }), object({ deleted: bool() }), object({ saved: str() })]);
 
 /** The agent's own tool for its secrets: list their names, set one it already has, delete one. Scripts only. */
 export function secretsTool(store: SecretStore): ToolRegistration {
