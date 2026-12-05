@@ -256,17 +256,17 @@ describe("catalogSection", () => {
 it("ends each line of the harness's tools with what a script's call resolves to", () => {
 	const extensions = harnessExtensions({ browser: true, web: { searxngUrl: "http://searxng:8080", readerUrl: "http://reader:8000" } });
 	const section = catalogSection(extensions.flatMap((extension) => extension.tools ?? []), extensions)!;
-	const page = "{ sessionId, url, title, status?, notes: string[], text, truncated, console: string[], evaluated? }";
+	const page = "{ sessionId, url, title, status?, notes: string[], text, truncated, console: string[], evaluated?, downloads?: { url, name, path?, bytes?, type?, error? }[] }";
 	expect(section.split("\n").filter((line) => line.startsWith("- "))).toEqual([
 		"- ssh: Run a command on another machine over SSH, from the workspace with its ~/.ssh keys and config. → { output, truncated, fullOutputPath?, exitCode }",
 		"- web_search: Search the public web. → { query, results: { title, url, snippet, engine?, published? }[] }",
-		"- web_fetch: Read a web page and return its complete main-content Markdown. → { url, finalUrl, markdown }",
+		"- web_fetch: Read a web page and return its complete main-content Markdown. → string",
 		`- browser_open: Open a page in a new tab of the user's browser, beside the tabs already open, for clicking, typing, JavaScript, or a screenshot. → ${page}`,
-		"- browser_act: Run click/fill/press/select/wait_for/goto/wait/evaluate actions in an open browser page, then return the page text and any evaluate results. → same as browser_open",
+		"- browser_act: Run actions in an open browser page, by CSS selector or at a point of the view, attach workspace files to it, then return the page text; files it downloads are saved in the workspace. → same as browser_open",
 		"- browser_snapshot: Read the current page text, title, URL, and console messages from an open browser page. → same as browser_open",
-		'- browser_screenshot: Take a full-page PNG screenshot and return an image block; call image(shot) in the same script to attach it. → { type: "image", data, mimeType: "image/png", bytes }',
+		'- browser_screenshot: Take a PNG screenshot of the whole page, or with view: true of only the view, whose points browser_act can click, and return an image block; call image(shot) in the same script to attach it. → { type: "image", data, mimeType: "image/png", bytes, view?: { width, height, scale } }',
 		"- browser_close: Close an open browser page and its tab in the T3 Browser panel. → { closed }",
-		"- summarize: Summarize or extract from a workspace file or supplied text in one model call. → { summary }",
+		"- summarize: Summarize or extract from a workspace file or supplied text in one model call. → string",
 	]);
 });
 

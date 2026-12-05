@@ -128,9 +128,9 @@ export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, insi
 	return at.type === "integer" ? "number" : typeof at.type === "string" ? at.type : "unknown";
 }
 
-/** The longest shape a line shows. Picked by the catalog with the bridge's output schemas: the browser tools' page (99
- * characters), `t3_queue`'s three answers (122) and `thread_wait`'s reports (160 at one level down) fit; `mcp`'s five
- * answers (245) and a T3 project (1,441) do not. */
+/** The longest shape a line shows. Picked by the catalog with the bridge's output schemas: the browser tools' page (157
+ * characters, so one more field shows it a level less deep), `t3_queue`'s three answers (122) and `thread_wait`'s
+ * reports (160 at one level down) fit; `mcp`'s five answers (245) and a T3 project (1,441) do not. */
 const SHAPE_MAX = 160;
 
 /** A tool's shape on its line: as many levels down as fit in SHAPE_MAX, then the top-level field names; a shape whose
