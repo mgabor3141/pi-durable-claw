@@ -2,10 +2,10 @@ import { posix } from "node:path";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { createBashTool, createEditTool, createReadTool, createWriteTool, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import type { ImageContent } from "@earendil-works/pi-ai";
-import { READ_TOOL_DESCRIPTION, SSH_TOOL_DESCRIPTION } from "./prompts.ts";
+import { READ_TOOL_DESCRIPTION, SSH_TOOL_DESCRIPTION, unknownSizeTooLarge } from "./prompts.ts";
 import { num, opt, str, union } from "@earendil-works/pi-schema";
 import { literal, object } from "./schema.ts";
-import { regularFileInfo } from "./workspace.ts";
+import { UNKNOWN_SIZE_MAX_BYTES, readRegularFile } from "./workspace.ts";
 
 /**
  * The workspace's files and shell: pi-durable's own coding tools, which the model calls directly for a single step and
@@ -50,11 +50,13 @@ export function readTool(images?: ImageProcessor): ToolRegistration {
 			const env = api.env;
 			if (env === undefined) throw new Error("No execution environment is configured");
 			const path = args.path.startsWith("/") ? args.path : posix.join(env.cwd, args.path);
-			await regularFileInfo(env, path, args.path, context);
-			const bytes = await env.readBinaryFile(path, context);
-			if (!bytes.ok) throw new Error(`${args.path}: ${bytes.error.message}`);
-			if (!isImage(bytes.value)) {
-				const all = new TextDecoder().decode(bytes.value);
+			// pi-env's own limit for a whole file, and its text.
+			const file = await readRegularFile(env, path, args.path, 2 ** 31 - 1, context);
+			if (!file.ok) throw new Error(`${args.path}: ${file.error.message}`);
+			const bytes = file.value.bytes;
+			if (bytes === undefined) throw new Error(file.value.size > 0 ? `${args.path}: File size (${file.value.size}) is greater than 2 GiB` : unknownSizeTooLarge(args.path, UNKNOWN_SIZE_MAX_BYTES));
+			if (!isImage(bytes)) {
+				const all = new TextDecoder().decode(bytes);
 				const text = args.offset === undefined && args.limit === undefined ? all : selectLines(all, args.offset, args.limit);
 				return { output: [{ type: "text" as const, text }], structuredOutput: { type: "text" as const, text } };
 			}

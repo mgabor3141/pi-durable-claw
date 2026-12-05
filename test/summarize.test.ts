@@ -10,12 +10,16 @@ const context = { abortSignal: undefined } as unknown as Context;
 
 function fakeApi(text: string, summary = "a summary") {
 	let seen = "";
+	const bytes = Buffer.from(text);
+	const reader = {
+		info: async () => ({ ok: true, value: { kind: "file", size: bytes.length } }),
+		read: async (offset: number, length: number) => ({ ok: true, value: bytes.subarray(offset, offset + length) }),
+		close: async () => {},
+	};
 	return {
+		reader,
 		api: {
-			env: {
-				openBinaryReader: async () => ({ ok: true, value: { info: async () => ({ ok: true, value: { kind: "file", size: Buffer.byteLength(text) } }), close: async () => {} } }),
-				readTextFile: async () => ({ ok: true, value: text }),
-			},
+			env: { openBinaryReader: async () => ({ ok: true, value: reader }) },
 			agent: async () => ({ model: { provider: "mgabor", modelId: "batch" } }),
 			models: {
 				getModel: () => ({}),
@@ -40,8 +44,8 @@ describe("summarize", () => {
 	});
 
 	it("refuses a file too large to summarize before it reads it", async () => {
-		const { api } = fakeApi("x".repeat(600_001));
-		api.env.readTextFile = async () => {
+		const { api, reader } = fakeApi("x".repeat(600_001));
+		reader.read = async () => {
 			throw new Error("read");
 		};
 		const tool = summarizeTools()[0]!;
@@ -70,6 +74,22 @@ describe("summarize", () => {
 			pipe.release();
 			workspace.close();
 			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("refuses a file of size 0 that never ends (as in /proc) once more than its limit came, and takes an ordinary one", async () => {
+		const workspace = localWorkspace(tmpdir());
+		const context = { abortSignal: AbortSignal.timeout(1_000) } as unknown as Context;
+		try {
+			const { api, seen } = fakeApi("");
+			const tool = summarizeTools()[0]!;
+			const summarize = (path: string) => (tool as any).execute({ path }, { ...api, env: workspace.env }, context).then(() => "summarized", (error: Error) => error.message);
+			// Before, /proc/self/pagemap (about 256 GB) was read until this abort.
+			expect(await summarize("/proc/self/pagemap")).toBe("input is too large (more than 600000 bytes; max 200000 chars)");
+			expect(await summarize("/proc/self/status")).toBe("summarized");
+			expect(seen()).toContain("Name:");
+		} finally {
+			workspace.close();
 		}
 	});
 

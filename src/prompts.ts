@@ -165,6 +165,11 @@ export function notARegularFile(path: string): string {
 	return `${path}: not a regular file (a device, a pipe or a socket), so it is not read. Read from it with bash, with a bound such as head -c or timeout.`;
 }
 
+/** `read`'s answer for a file whose size is unknown (size 0, as in /proc or /sys) that gave more than it takes of one. */
+export function unknownSizeTooLarge(path: string, maxBytes: number): string {
+	return `${path}: a file of unknown size (as in /proc or /sys) that gave more than ${maxBytes} bytes, so it is not read whole. Read from it with bash, with a bound such as head -c or timeout.`;
+}
+
 export const SSH_TOOL_DESCRIPTION =
 	"Run a command on another machine over SSH, from the workspace with its ~/.ssh keys and config. host: what you would pass to ssh (a name from ~/.ssh/config, user@host, or ssh://user@host:port). command: the remote command line, written as you would type it in the remote shell; it reaches that shell as it is, so it needs no extra quoting. No terminal, no stdin, no prompts: a host that asks for a password fails with exit code 255. A host seen for the first time is trusted and its key saved in ~/.ssh/known_hosts; one whose key has changed since fails with exit code 255. Put a secret into the command as ${NAME}; $VAR and ${VAR} otherwise belong to the remote shell. Returns what bash returns: output, exitCode, truncated.";
 

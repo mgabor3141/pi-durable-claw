@@ -145,6 +145,24 @@ it("a device or a FIFO is refused by name, not read without end", async () => {
 	}
 });
 
+it("a file of size 0 that never ends (as in /proc) is read up to a bound, and an ordinary one in /proc whole", async () => {
+	const cwd = await dir();
+	const workspace = localWorkspace(cwd);
+	// Before the bound, /proc/self/pagemap was read until this abort (it holds about 256 GB), into the harness's memory.
+	const read = (path: string) =>
+		readTool()
+			.execute({ path } as never, { ...api(cwd), env: workspace.env } as never, { ...BACKGROUND_CONTEXT, abortSignal: AbortSignal.timeout(3_000) } as never)
+			.then((result) => (result as unknown as { structuredOutput: { text: string } }).structuredOutput.text, (error: Error) => error.message);
+	try {
+		expect(await read("/proc/self/pagemap")).toBe(
+			"/proc/self/pagemap: a file of unknown size (as in /proc or /sys) that gave more than 67108864 bytes, so it is not read whole. Read from it with bash, with a bound such as head -c or timeout.",
+		);
+		expect(await read("/proc/self/status")).toMatch(/^Name:/);
+	} finally {
+		workspace.close();
+	}
+});
+
 it("a script that reads a PNG can show it: the codemode result carries the picture", { timeout: 60_000 }, async () => {
 	const cwd = await dir();
 	await writeFile(join(cwd, "shot.png"), PNG);

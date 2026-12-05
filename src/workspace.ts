@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
-import type { FileInfo, FileSystem, Result } from "@earendil-works/pi-durable/env";
+import type { FileError, FileSystem, Result } from "@earendil-works/pi-durable/env";
 import { notARegularFile } from "./prompts.ts";
 import { HostKeyUnknownError, RemoteExecutionEnv, acceptHostKey, connectSsh, scanHostKey, type Connection, type SshTarget } from "@earendil-works/pi-env";
 
@@ -111,21 +111,34 @@ export async function readOwnFile(files: Pick<FileSystem, "openBinaryReader">, p
 	}
 }
 
+/** The most `read` or `summarize` takes of a file whose size is unknown (0, as for a file in /proc or /sys, which may
+ * never end): more than such a file holds, and little enough to hold in the harness's memory. */
+export const UNKNOWN_SIZE_MAX_BYTES = 64 * 1024 * 1024;
+
 /**
- * What a path the agent asked `read` or `summarize` for is, before it is read: a device, a FIFO or a socket would be read
- * without end, into the harness's memory, so it is refused by name (`shown`: the path as the agent wrote it). The info
- * is that of the file pi-env opens (without waiting for a FIFO's writer); `undefined` when it cannot be opened, for a
- * reason (not there, a directory) the read that follows reports as it always has.
+ * The bytes of a file the agent asked `read` or `summarize` for (`shown`: the path as the agent wrote it), read through
+ * the one file pi-env opened (without waiting for a FIFO's writer), so its kind and size are those of what is read. A
+ * device, a FIFO or a socket would be read without end, into the harness's memory: refused by name. As pi's `read`
+ * reads (`readLocalFileChunks`): a regular file up to its size when opened, one of size 0 until its end, here at most
+ * `UNKNOWN_SIZE_MAX_BYTES`. `bytes` is `undefined` when the file has more than `max` (or that cap): by its size, before
+ * any read, or by what came.
  */
-export async function regularFileInfo(files: Pick<FileSystem, "openBinaryReader">, path: string, shown: string, context: Context): Promise<FileInfo | undefined> {
+export async function readRegularFile(files: Pick<FileSystem, "openBinaryReader">, path: string, shown: string, max: number, context: Context): Promise<Result<{ size: number; bytes: Uint8Array | undefined }, FileError>> {
 	const opened = await files.openBinaryReader(path, undefined, context);
 	if (!opened.ok) {
 		if (opened.error.code === "invalid") throw new Error(notARegularFile(shown));
-		return undefined;
+		return opened;
 	}
 	try {
 		const info = await opened.value.info(context);
-		return info.ok ? info.value : undefined;
+		if (!info.ok) return info;
+		const size = info.value.size;
+		if (size > max) return { ok: true, value: { size, bytes: undefined } };
+		const cap = size > 0 ? size : Math.min(max, UNKNOWN_SIZE_MAX_BYTES);
+		// For size 0, a whole 64 KiB more than the cap shows a file over it: /proc/self/pagemap refuses a read of one byte.
+		const bytes = await opened.value.read(0, size > 0 ? size : cap + 64 * 1024, context);
+		if (!bytes.ok) return bytes;
+		return { ok: true, value: { size, bytes: bytes.value.length > cap ? undefined : bytes.value } };
 	} finally {
 		await opened.value.close(context);
 	}
