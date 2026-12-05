@@ -151,7 +151,7 @@ it("a file of size 0 that never ends (as in /proc) is read up to a bound, and an
 	// Before the bound, /proc/self/pagemap was read until this abort (it holds about 256 GB), into the harness's memory.
 	const read = (path: string) =>
 		readTool()
-			.execute({ path } as never, { ...api(cwd), env: workspace.env } as never, { ...BACKGROUND_CONTEXT, abortSignal: AbortSignal.timeout(3_000) } as never)
+			.execute({ path } as never, { ...api(cwd), env: workspace.env } as never, { ...BACKGROUND_CONTEXT, abortSignal: AbortSignal.timeout(1_000) } as never)
 			.then((result) => (result as unknown as { structuredOutput: { text: string } }).structuredOutput.text, (error: Error) => error.message);
 	try {
 		expect(await read("/proc/self/pagemap")).toBe(
@@ -161,6 +161,32 @@ it("a file of size 0 that never ends (as in /proc) is read up to a bound, and an
 	} finally {
 		workspace.close();
 	}
+});
+
+it("a file of size 0 is read one piece after another, each where the last ended, as pi's read reads it", async () => {
+	// As a file in /proc gives itself: about a page for each read, whatever is asked. Reads sent ahead at later offsets
+	// made the kernel write such a file out again from its start for each one (/proc/kallsyms: over a minute).
+	const text = Array.from({ length: 4_000 }, (_, line) => `line ${line}`).join("\n");
+	const bytes = Buffer.from(text);
+	const offsets: number[] = [];
+	let reading = 0;
+	let together = 0;
+	const reader = {
+		info: async () => ({ ok: true, value: { kind: "file", size: 0 } }),
+		read: async (offset: number, length: number) => {
+			offsets.push(offset);
+			together = Math.max(together, ++reading);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			reading--;
+			return { ok: true, value: bytes.subarray(offset, offset + Math.min(length, 4096)) };
+		},
+		close: async () => {},
+	};
+	const env = { cwd: "/", openBinaryReader: async () => ({ ok: true, value: reader }) };
+	const result = (await readTool().execute({ path: "/proc/big" } as never, { ...api("/"), env } as never, BACKGROUND_CONTEXT)) as unknown as { structuredOutput: { text: string } };
+	expect(result.structuredOutput.text).toBe(text);
+	const pieces = Math.ceil(bytes.length / 4096);
+	expect({ offsets, together }).toEqual({ offsets: [...Array.from({ length: pieces }, (_, piece) => piece * 4096), bytes.length], together: 1 });
 });
 
 it("a script that reads a PNG can show it: the codemode result carries the picture", { timeout: 60_000 }, async () => {

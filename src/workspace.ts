@@ -155,11 +155,23 @@ export async function readRegularFile(files: Pick<FileSystem, "openBinaryReader"
 		if (!info.ok) return info;
 		const size = info.value.size;
 		if (size > max) return { ok: true, value: { size, bytes: undefined } };
-		const cap = size > 0 ? size : Math.min(max, UNKNOWN_SIZE_MAX_BYTES);
-		// For size 0, a whole 64 KiB more than the cap shows a file over it: /proc/self/pagemap refuses a read of one byte.
-		const bytes = await opened.value.read(0, size > 0 ? size : cap + 64 * 1024, context);
-		if (!bytes.ok) return bytes;
-		return { ok: true, value: { size, bytes: bytes.value.length > cap ? undefined : bytes.value } };
+		if (size > 0) {
+			const bytes = await opened.value.read(0, size, context);
+			return bytes.ok ? { ok: true, value: { size, bytes: bytes.value } } : bytes;
+		}
+		// Unknown size: one read after another, as pi's `read` reads. A file in /proc gives about a page for each read, and
+		// reads sent ahead at later offsets make the kernel write the file out again from its start, each time.
+		const cap = Math.min(max, UNKNOWN_SIZE_MAX_BYTES);
+		const chunks: Uint8Array[] = [];
+		let total = 0;
+		while (total <= cap) {
+			const part = await opened.value.read(total, 256 * 1024, context);
+			if (!part.ok) return part;
+			if (part.value.length === 0) break;
+			chunks.push(part.value);
+			total += part.value.length;
+		}
+		return { ok: true, value: { size, bytes: total > cap ? undefined : Buffer.concat(chunks, total) } };
 	} finally {
 		await opened.value.close(context);
 	}
