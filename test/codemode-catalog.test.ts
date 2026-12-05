@@ -142,6 +142,41 @@ describe("catalogSection", () => {
 		expect(catalogSection([tool("mcp__docs__search", "x", { deferred: true })], [])).toBeUndefined();
 	});
 
+	it("names the tool above in the group whose shape a tool repeats, where that is shorter than the shape", () => {
+		const page = { type: "object", properties: { url: { type: "string" }, title: { type: "string" }, notes: { type: "array", items: { type: "string" } } }, required: ["url", "title", "notes"] };
+		const closed = { type: "object", properties: { closed: { type: "boolean" } }, required: ["closed"] };
+		const extensions = [
+			defineExtension({
+				name: "pages",
+				tools: [
+					tool("page-open", "Open a page.", { structuredOutputSchema: page }),
+					tool("page_close", "Close a page.", { structuredOutputSchema: closed }),
+					tool("page_read", "Read a page.", { structuredOutputSchema: page }),
+					tool("page_shut", "Shut a page.", { structuredOutputSchema: closed }),
+					tool("page_note", "Note a page."),
+					tool("page_act", "Act on a page.", { structuredOutputSchema: page }),
+					tool("page_tell", "Tell a page."),
+				],
+			}),
+			// Another group shows the shape again: a line refers only to a line above it in its own group.
+			defineExtension({ name: "other", namespace: { name: "other", description: "" }, tools: [tool("other_read", "Read another page.", { structuredOutputSchema: page })] }),
+		];
+		const section = catalogSection(extensions.flatMap((extension) => extension.tools ?? []), extensions)!;
+		expect(section).toContain(
+			[
+				"### Other tools",
+				"- page_open (page-open): Open a page. → { url, title, notes: string[] }",
+				"- page_close: Close a page. → { closed }",
+				"- page_read: Read a page. → same as page_open",
+				"- page_shut: Shut a page. → { closed }",
+				"- page_note: Note a page. → string",
+				"- page_act: Act on a page. → same as page_open",
+				"- page_tell: Tell a page. → string",
+			].join("\n"),
+		);
+		expect(section).toContain("## other\n- other_read: Read another page. → { url, title, notes: string[] }");
+	});
+
 	it("groups the bridge's thread_* tools as the thread namespace and leaves its other tools among the others, in order", () => {
 		const bridge = defineExtension({
 			name: "thread-tools",
@@ -163,8 +198,8 @@ it("ends each line of the harness's tools with what a script's call resolves to"
 		"- web_search: Search the public web. → { query, results: { title, url, snippet, engine?, published? }[] }",
 		"- web_fetch: Read a web page and return its complete main-content Markdown. → { url, finalUrl, markdown }",
 		`- browser_open: Open a page in a new tab of the user's browser, beside the tabs already open, for clicking, typing, JavaScript, or a screenshot. → ${page}`,
-		`- browser_act: Run click/fill/press/select/wait_for/goto/wait/evaluate actions in an open browser page, then return the page text and any evaluate results. → ${page}`,
-		`- browser_snapshot: Read the current page text, title, URL, and console messages from an open browser page. → ${page}`,
+		"- browser_act: Run click/fill/press/select/wait_for/goto/wait/evaluate actions in an open browser page, then return the page text and any evaluate results. → same as browser_open",
+		"- browser_snapshot: Read the current page text, title, URL, and console messages from an open browser page. → same as browser_open",
 		'- browser_screenshot: Take a full-page PNG screenshot and return an image block; call image(shot) in the same script to attach it. → { type: "image", data, mimeType: "image/png", bytes }',
 		"- browser_close: Close an open browser page and its tab in the T3 Browser panel. → { closed }",
 		"- summarize: Summarize or extract from a workspace file or supplied text in one model call. → { summary }",

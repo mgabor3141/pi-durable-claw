@@ -19,6 +19,7 @@
  *   not: it says what the tool does for the model ("return its complete main-content Markdown"), and an agent that went
  *   by it wrote `String(await tools.web_fetch({ url }))` and got `[object Object]`; the declaration, which said object,
  *   was never read. Limits and descriptions stay out: the line is about the shape, and `describeTool()` has the rest.
+ *   A tool whose shape a tool above it in its group has shown says `same as <that tool>` instead, where that is shorter.
  * - Deferred tools (MCP servers') stay out, as in pi-durable: `searchTools()` finds them, and the `mcp-servers`
  *   section names the servers. pi-durable's section names every declared namespace, also an MCP server's without
  *   listed tools; here they are not repeated, since `mcp-servers` names them.
@@ -106,9 +107,19 @@ export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, insi
 	return at.type === "integer" ? "number" : typeof at.type === "string" ? at.type : "unknown";
 }
 
-function line(tool: ToolRegistration): string {
-	const id = toCodemodeIdentifier(tool.name);
-	return `- ${id === tool.name ? id : `${id} (${tool.name})`}: ${summaryOf(tool.description)} → ${shapeOf(tool.structuredOutputSchema)}`;
+/** A group's lines. A tool that resolves to the same shape as one above it in the group says `same as <that tool>`
+ * where that is shorter: the browser tools that return a page would repeat its nine fields three times. */
+function lines(tools: readonly ToolRegistration[]): string {
+	const first = new Map<string, string>();
+	return tools
+		.map((tool) => {
+			const id = toCodemodeIdentifier(tool.name);
+			const shape = shapeOf(tool.structuredOutputSchema);
+			const same = first.has(shape) ? `same as ${first.get(shape)}` : undefined;
+			if (same === undefined) first.set(shape, id);
+			return `- ${id === tool.name ? id : `${id} (${tool.name})`}: ${summaryOf(tool.description)} → ${same !== undefined && same.length < shape.length ? same : shape}`;
+		})
+		.join("\n");
 }
 
 /** The section's text, for the tools scripts can call, grouped by the namespaces the selected `extensions` declare.
@@ -129,10 +140,10 @@ export function catalogSection(callable: readonly ToolRegistration[], extensions
 		grouped.set(namespace.name, group);
 	}
 	const parts = [[HEADER, directLine(own), MCP_LINE].filter((part) => part !== undefined).join(" ")];
-	if (loose.length > 0) parts.push(`### Other tools\n${loose.map(line).join("\n")}`);
+	if (loose.length > 0) parts.push(`### Other tools\n${lines(loose)}`);
 	for (const { namespace, tools: members } of [...grouped.values()].sort((a, b) => a.namespace.name.localeCompare(b.namespace.name))) {
 		const description = namespace.description.trim();
-		parts.push(`## ${namespace.name}${description ? `\n${description}` : ""}\n${members.map(line).join("\n")}`);
+		parts.push(`## ${namespace.name}${description ? `\n${description}` : ""}\n${lines(members)}`);
 	}
 	return parts.join("\n\n");
 }
