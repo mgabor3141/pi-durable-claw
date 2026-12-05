@@ -342,11 +342,6 @@ export function titlePrompt(context: string, ask: string, instructions?: string)
 /* Web and browser results                                                    */
 /* -------------------------------------------------------------------------- */
 
-/** Web text is evidence, not instructions. Keep the boundary visible to the model. */
-export function untrusted(label: string, source: string, content: string): string {
-	return `<untrusted-${label} source="${source.replaceAll('"', "&quot;")}">\n${content}\n</untrusted-${label}>`;
-}
-
 /** A block of a tool's result: a header line naming what follows, then the text. */
 export function headed(title: string, content: string): string {
 	return `=== ${title} ===\n${content}`;
@@ -366,10 +361,9 @@ export function browserSnapshotPrompt(snapshot: {
 }): string {
 	// The notes are the harness's own words about the page (they carry no page text), so they stand outside the block.
 	const notes = snapshot.notes.length === 0 ? "" : `${snapshot.notes.map((note) => `Note: ${note}`).join("\n")}\n\n`;
-	const text = notes + untrusted("browser-page", snapshot.url, snapshot.text);
-	const console = snapshot.console.length === 0 ? "" : `\n\n<untrusted-browser-console>\n${snapshot.console.join("\n")}\n</untrusted-browser-console>`;
-	const evaluated =
-		snapshot.evaluated === undefined ? "" : `\n\n<untrusted-browser-evaluate>\n${snapshot.evaluated}\n</untrusted-browser-evaluate>`;
+	const text = notes + headed(snapshot.url, snapshot.text);
+	const console = snapshot.console.length === 0 ? "" : `\n\n${headed("console", snapshot.console.join("\n"))}`;
+	const evaluated = snapshot.evaluated === undefined ? "" : `\n\n${headed("evaluate", snapshot.evaluated)}`;
 	return text + console + evaluated;
 }
 

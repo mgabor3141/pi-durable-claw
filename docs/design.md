@@ -162,7 +162,7 @@ code. Verified in T3's web app (playwright + chromium, screenshots in `.memory/`
 - **Web research** is split by job: `web_search` reads SearXNG JSON, `web_fetch` reads one page through the
   stateless reader, and the `browser_*` tools drive T3's preview browser (Browserless over CDP): the tabs the user
   sees in T3's Browser panel. All live in the harness because the service URLs and the browser token do; the services
-  are separate containers, so page-driven code never runs beside the keys. Results carry caps and are wrapped as untrusted data. The workspace still has no direct route to
+  are separate containers, so page-driven code never runs beside the keys. Results carry caps. The workspace still has no direct route to
   the LAN.
 - **Orchestration**: the agent's thread tools (`thread_prompt`, `thread_wait`, `thread_read`, `thread_search`,
   `thread_list`, `thread_cancel`) start and drive child threads, and a child's question is its parent's to answer

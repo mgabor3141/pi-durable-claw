@@ -307,11 +307,14 @@ describe("what the model is told about the browser", () => {
 		);
 	});
 
-	it("notes are the harness's words, outside the untrusted block", () => {
+	it("notes are the harness's words, above the page; each block has a header line", () => {
 		const prompt = browserSnapshotPrompt({ url: "https://example.com/", text: "page text", notes: [BROWSER_NOTES.loading], console: [] });
-		expect(prompt).toBe(`Note: ${BROWSER_NOTES.loading}\n\n<untrusted-browser-page source="https://example.com/">\npage text\n</untrusted-browser-page>`);
+		expect(prompt).toBe(`Note: ${BROWSER_NOTES.loading}\n\n=== https://example.com/ ===\npage text`);
 		expect(browserSnapshotPrompt({ url: "https://example.com/", text: "page text", notes: [], console: [] })).toBe(
-			'<untrusted-browser-page source="https://example.com/">\npage text\n</untrusted-browser-page>',
+			"=== https://example.com/ ===\npage text",
+		);
+		expect(browserSnapshotPrompt({ url: "https://example.com/", text: "page text", notes: [], console: ["[log] a", "[error] b"], evaluated: '"value"' })).toBe(
+			'=== https://example.com/ ===\npage text\n\n=== console ===\n[log] a\n[error] b\n\n=== evaluate ===\n"value"',
 		);
 	});
 });
