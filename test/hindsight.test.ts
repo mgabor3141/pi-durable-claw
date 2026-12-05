@@ -486,7 +486,7 @@ it("the memory tools are a group of their own in the system prompt, under a line
 	const section = (extensions: ReturnType<typeof harnessExtensions>) => catalogSection(extensions.flatMap((extension) => extension.tools ?? []), extensions)!;
 	const withMemory = section(harnessExtensions({ extraTools: memory.tools() }));
 	expect(MEMORY_NAMESPACE.description).toBe("Long-term memory across conversations, yours to keep in order: search it, correct what is wrong, and keep its wiki of pages current without being asked.");
-	expect(withMemory).toContain(`## memory\n${MEMORY_NAMESPACE.description}\n- memory_recall: Search long-term memory for what is known from earlier conversations: facts about the user, their preferences, decisions and past work.\n- memory_retain: `);
+	expect(withMemory).toContain(`## memory\n${MEMORY_NAMESPACE.description}\n- memory_recall: Search long-term memory for what is known from earlier conversations: facts about the user, their preferences, decisions and past work. → string\n- memory_retain: `);
 	// All ten of them, and none left among the other tools.
 	expect(withMemory.slice(withMemory.indexOf("## memory")).split("\n").filter((line) => line.startsWith("- memory_"))).toHaveLength(10);
 	expect(withMemory.slice(0, withMemory.indexOf("## memory"))).not.toContain("memory_");

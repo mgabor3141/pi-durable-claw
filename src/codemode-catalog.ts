@@ -13,8 +13,12 @@
  *   in the request already; one sentence says scripts call them too, with the same arguments, and what each returns.
  *   What each returns is said of the call a script makes, `tools.read`: said of the plain name, it reads as if a
  *   script could call `read(...)`, which fails ("read is not defined").
- * - Every other tool: `- <name>: <first sentence of its description>`, grouped by the namespace its extension declares,
- *   as pi-durable groups them. Only namespaces with a listed tool get a heading.
+ * - Every other tool: `- <name>: <first sentence of its description> → <what the call resolves to>`, grouped by the
+ *   namespace its extension declares, as pi-durable groups them. Only namespaces with a listed tool get a heading.
+ *   The arrow says what a script gets back, `string` or an object's fields (`shapeOf`), because the first sentence does
+ *   not: it says what the tool does for the model ("return its complete main-content Markdown"), and an agent that went
+ *   by it wrote `String(await tools.web_fetch({ url }))` and got `[object Object]`; the declaration, which said object,
+ *   was never read. Limits and descriptions stay out: the line is about the shape, and `describeTool()` has the rest.
  * - Deferred tools (MCP servers') stay out, as in pi-durable: `searchTools()` finds them, and the `mcp-servers`
  *   section names the servers. pi-durable's section names every declared namespace, also an MCP server's without
  *   listed tools; here they are not repeated, since `mcp-servers` names them.
@@ -24,7 +28,7 @@
  */
 import { defineExtension, wrapSection, type Extension, type ToolNamespace, type ToolRegistration, type Wrap } from "@earendil-works/pi-durable";
 import { CODEMODE_TOOL_NAME, namespacesOf } from "@earendil-works/pi-durable/codemode";
-import { toCodemodeIdentifier } from "@earendil-works/pi-codemode/declarations";
+import { resolveSchemaRef, toCodemodeIdentifier } from "@earendil-works/pi-codemode/declarations";
 
 /** What a script gets from each tool the model also calls directly, where it differs from what the model sees. */
 const SCRIPT_RESULTS: Readonly<Record<string, string>> = {
@@ -63,9 +67,48 @@ export function summaryOf(description: string): string {
 	return sentence.length > SUMMARY_MAX ? `${sentence.slice(0, SUMMARY_MAX - 1)}…` : sentence;
 }
 
+/** Field shapes too plain to be worth showing: a field without a shape after its name is one of these. */
+const PLAIN = new Set(["string", "number", "boolean", "null", "object", "unknown"]);
+
+/**
+ * What a script's call resolves to, in short, as TypeScript reads: `string` for a tool without an output schema (its
+ * text), else the value's field names (`?` when optional), with the shape of fields that are objects, lists, unions or
+ * constants, down to `depth` levels below the top. Limits and descriptions stay in `describeTool()`. Local `$ref`s
+ * resolve against `root`; one that leads back to a schema it is inside of is `unknown`.
+ */
+export function shapeOf(schema: unknown, root: unknown = schema, depth = 2, inside: readonly unknown[] = []): string {
+	if (schema === undefined) return "string";
+	let node = schema;
+	for (const seen = new Set<unknown>(); typeof node === "object" && node !== null && typeof (node as { $ref?: unknown }).$ref === "string" && !seen.has(node); ) {
+		seen.add(node);
+		node = resolveSchemaRef((node as { $ref: string }).$ref, root) ?? node;
+	}
+	if (typeof node !== "object" || node === null || inside.includes(node)) return "unknown";
+	const at = node as Record<string, unknown>;
+	const down = (child: unknown, levels: number) => shapeOf(child, root, levels, [...inside, node]);
+	const variants = at.anyOf ?? at.oneOf;
+	if (Array.isArray(variants) && variants.length > 0) return variants.map((variant) => down(variant, depth)).join(" | ");
+	if (at.const !== undefined) return JSON.stringify(at.const);
+	if (Array.isArray(at.enum)) return at.enum.map((value) => JSON.stringify(value)).join(" | ");
+	if (Array.isArray(at.type)) return at.type.map((type) => down({ ...at, type }, depth)).join(" | ");
+	if (at.type === "array") {
+		const item = down(at.items ?? {}, depth);
+		return item.includes(" | ") ? `(${item})[]` : `${item}[]`;
+	}
+	if (at.type === "object" || at.properties !== undefined) {
+		const required = new Set(Array.isArray(at.required) ? at.required : []);
+		const fields = Object.entries((at.properties ?? {}) as Record<string, unknown>).map(([name, field]) => {
+			const shape = depth > 0 ? down(field, depth - 1) : "";
+			return `${name}${required.has(name) ? "" : "?"}${shape === "" || PLAIN.has(shape) ? "" : `: ${shape}`}`;
+		});
+		return fields.length === 0 ? "object" : `{ ${fields.join(", ")} }`;
+	}
+	return at.type === "integer" ? "number" : typeof at.type === "string" ? at.type : "unknown";
+}
+
 function line(tool: ToolRegistration): string {
 	const id = toCodemodeIdentifier(tool.name);
-	return `- ${id === tool.name ? id : `${id} (${tool.name})`}: ${summaryOf(tool.description)}`;
+	return `- ${id === tool.name ? id : `${id} (${tool.name})`}: ${summaryOf(tool.description)} → ${shapeOf(tool.structuredOutputSchema)}`;
 }
 
 /** The section's text, for the tools scripts can call, grouped by the namespaces the selected `extensions` declare.

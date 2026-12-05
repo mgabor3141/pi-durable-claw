@@ -10,7 +10,7 @@ import { createRegistry, defineExtension, defineTool, Harness, type ToolRegistra
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterEach, describe, expect, it } from "vitest";
-import { catalogSection, summaryOf } from "../src/codemode-catalog.ts";
+import { catalogSection, shapeOf, summaryOf } from "../src/codemode-catalog.ts";
 import { harnessExtensions, THREAD_NAMESPACE, threadToolExtensions } from "../src/harness.ts";
 import { object } from "../src/schema.ts";
 
@@ -26,6 +26,85 @@ describe("summaryOf", () => {
 		expect(summaryOf("Read a file (~/.mcp.json works)\nacross lines. More.")).toBe("Read a file (~/.mcp.json works) across lines.");
 		expect(summaryOf("First paragraph without a stop\n\nSecond paragraph.")).toBe("First paragraph without a stop");
 		expect(summaryOf("x".repeat(300))).toHaveLength(200);
+	});
+});
+
+// What a script's call resolves to, at the end of each catalog line: an agent that went by the first sentence alone
+// ("return its complete main-content Markdown") wrote `String(await tools.web_fetch({ url }))` and got `[object Object]`.
+describe("shapeOf", () => {
+	const string = { type: "string" };
+	it("is string for a tool without an output schema, as a script gets its text", () => {
+		expect(shapeOf(undefined)).toBe("string");
+	});
+
+	it("names the fields, ? for the optional ones, with the shape of nested objects and lists", () => {
+		const schema = {
+			type: "object",
+			properties: {
+				id: string,
+				note: string,
+				page: { type: "object", properties: { url: string, size: { type: "integer" } }, required: ["url"] },
+				results: { type: "array", items: { type: "object", properties: { title: string, tags: { type: "array", items: string } }, required: ["title"] } },
+				lines: { type: "array", items: string },
+				matrix: { type: "array", items: { type: "array", items: { type: "number" } } },
+				extra: { type: "object", additionalProperties: true },
+			},
+			required: ["id", "page", "results", "lines", "matrix", "extra"],
+		};
+		expect(shapeOf(schema)).toBe("{ id, note?, page: { url, size? }, results: { title, tags?: string[] }[], lines: string[], matrix: number[][], extra }");
+		expect(shapeOf({ type: "array", items: { type: "integer" } })).toBe("number[]");
+		expect(shapeOf({ type: "boolean" })).toBe("boolean");
+	});
+
+	it("shows constants and enums as values, whatever their type", () => {
+		const schema = { type: "object", properties: { type: { type: "string", const: "image" }, done: { const: false }, version: { const: 2 }, mode: { type: "string", enum: ["fast", "slow"] } }, required: ["type", "done", "version", "mode"] };
+		expect(shapeOf(schema)).toBe('{ type: "image", done: false, version: 2, mode: "fast" | "slow" }');
+	});
+
+	it("shows a union as its variants, also one written as a list of types, and a list of a union in parentheses", () => {
+		const text = { type: "object", properties: { type: { const: "text" }, text: string }, required: ["type", "text"] };
+		const image = { type: "object", properties: { type: { const: "image" }, data: string }, required: ["type", "data"] };
+		expect(shapeOf({ anyOf: [text, image] })).toBe('{ type: "text", text } | { type: "image", data }');
+		expect(shapeOf({ type: "object", properties: { next: { oneOf: [string, { type: "null" }] }, size: { type: ["integer", "null"] }, blocks: { type: "array", items: { anyOf: [text, image] } } } })).toBe(
+			'{ next?: string | null, size?: number | null, blocks?: ({ type: "text", text } | { type: "image", data })[] }',
+		);
+	});
+
+	it("follows local $refs, and a $ref back into a schema it is inside of is unknown", () => {
+		const schema = {
+			$ref: "#/$defs/Page",
+			$defs: {
+				Page: { type: "object", properties: { link: { $ref: "#/$defs/Link" }, links: { type: "array", items: { $ref: "#/$defs/Link" } } }, required: ["link"] },
+				Link: { type: "object", properties: { href: string }, required: ["href"] },
+			},
+		};
+		expect(shapeOf(schema)).toBe("{ link: { href }, links?: { href }[] }");
+		expect(shapeOf({ type: "array", items: { $ref: "#" } })).toBe("unknown[]");
+		expect(shapeOf({ $ref: "#/$defs/List", $defs: { List: { type: "array", items: { $ref: "#/$defs/List" } } } })).toBe("unknown[]");
+		expect(shapeOf({ anyOf: [string, { $ref: "#" }] })).toBe("string | unknown");
+		expect(shapeOf({ $ref: "#/$defs/Missing" })).toBe("unknown");
+	});
+
+	it("leaves out limits, formats, defaults and descriptions", () => {
+		const schema = {
+			type: "object",
+			description: "A fetched page",
+			properties: {
+				data: { type: "string", minLength: 1, maxLength: 100, description: "Base64 data", format: "byte" },
+				bytes: { type: "integer", minimum: 1, maximum: 10, default: 1, description: "Its size" },
+				items: { type: "array", items: string, maxItems: 3, description: "Some items" },
+			},
+			required: ["data", "bytes", "items"],
+		};
+		expect(shapeOf(schema)).toBe("{ data, bytes, items: string[] }");
+	});
+
+	it("shows field names two levels below the top, and no shapes below that", () => {
+		const level = (name: string, inner: object) => ({ type: "object", properties: { [name]: inner }, required: [name] });
+		const deep = level("a", level("b", level("c", level("d", { type: "array", items: string }))));
+		expect(shapeOf(deep)).toBe("{ a: { b: { c } } }");
+		expect(shapeOf(level("a", level("b", { type: "object", properties: { c: { const: "x" }, d: { type: "array", items: string } } })))).toBe("{ a: { b: { c?, d? } } }");
+		expect(shapeOf(level("a", level("b", string)), undefined, 0)).toBe("{ a }");
 	});
 });
 
@@ -70,9 +149,26 @@ describe("catalogSection", () => {
 		});
 		const extensions = [defineExtension({ name: "own", tools: [tool("ssh", "Run a command over SSH.")] }), ...threadToolExtensions(bridge), defineExtension({ name: "html", tools: [tool("html_render", "Show a page.")] })];
 		const section = catalogSection(extensions.flatMap((extension) => extension.tools ?? []), extensions)!;
-		expect(section).toContain("### Other tools\n- ssh: Run a command over SSH.\n- schedule_task: Create scheduled work.\n- t3_queue: Manage a queue.\n- html_render: Show a page.");
-		expect(section).toContain(`## thread\n${THREAD_NAMESPACE.description}\n- thread_prompt: Prompt a thread.\n- thread_wait: Wait for threads.`);
+		expect(section).toContain("### Other tools\n- ssh: Run a command over SSH. → string\n- schedule_task: Create scheduled work. → string\n- t3_queue: Manage a queue. → string\n- html_render: Show a page. → string");
+		expect(section).toContain(`## thread\n${THREAD_NAMESPACE.description}\n- thread_prompt: Prompt a thread. → string\n- thread_wait: Wait for threads. → string`);
 	});
+});
+
+it("ends each line of the harness's tools with what a script's call resolves to", () => {
+	const extensions = harnessExtensions({ browser: true, web: { searxngUrl: "http://searxng:8080", readerUrl: "http://reader:8000" } });
+	const section = catalogSection(extensions.flatMap((extension) => extension.tools ?? []), extensions)!;
+	const page = "{ sessionId, url, title, status?, notes: string[], text, truncated, console: string[], evaluated? }";
+	expect(section.split("\n").filter((line) => line.startsWith("- "))).toEqual([
+		"- ssh: Run a command on another machine over SSH, from the workspace with its ~/.ssh keys and config. → { output, truncated, fullOutputPath?, exitCode }",
+		"- web_search: Search the public web. → { query, results: { title, url, snippet, engine?, published? }[] }",
+		"- web_fetch: Read a web page and return its complete main-content Markdown. → { url, finalUrl, markdown }",
+		`- browser_open: Open a page in a new tab of the user's browser, beside the tabs already open, for clicking, typing, JavaScript, or a screenshot. → ${page}`,
+		`- browser_act: Run click/fill/press/select/wait_for/goto/wait/evaluate actions in an open browser page, then return the page text and any evaluate results. → ${page}`,
+		`- browser_snapshot: Read the current page text, title, URL, and console messages from an open browser page. → ${page}`,
+		'- browser_screenshot: Take a full-page PNG screenshot and return an image block; call image(shot) in the same script to attach it. → { type: "image", data, mimeType: "image/png", bytes }',
+		"- browser_close: Close an open browser page and its tab in the T3 Browser panel. → { closed }",
+		"- summarize: Summarize or extract from a workspace file or supplied text in one model call. → { summary }",
+	]);
 });
 
 it("the harness's prompt is the catalog, fixed for the thread, describeTool() gives a listed tool's declaration, and describeNamespace() a declared namespace", { timeout: 60_000 }, async () => {
