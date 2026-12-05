@@ -27,6 +27,13 @@ describe("summaryOf", () => {
 		expect(summaryOf("First paragraph without a stop\n\nSecond paragraph.")).toBe("First paragraph without a stop");
 		expect(summaryOf("x".repeat(300))).toHaveLength(200);
 	});
+
+	it("does not end the sentence at a stop inside brackets or backticks", () => {
+		expect(summaryOf("Copy a file: from and to are each { path, machine? } (no machine: the workspace). Overwrites.")).toBe("Copy a file: from and to are each { path, machine? } (no machine: the workspace).");
+		expect(summaryOf("Run a check (e.g. lint. or test!) on `a.b. c`, [really? yes]. Then more.")).toBe("Run a check (e.g. lint. or test!) on `a.b. c`, [really? yes].");
+		// A bracket closed without being opened does not hide the stops after it.
+		expect(summaryOf("Pick one) of these. Then more.")).toBe("Pick one) of these.");
+	});
 });
 
 // What a script's call resolves to, at the end of each catalog line: an agent that went by the first sentence alone

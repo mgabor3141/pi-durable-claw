@@ -64,8 +64,24 @@ const CATALOG_SENTENCE = "The `codemode` section of the system prompt lists the 
 /** A description's first sentence, on one line: what the catalog says about a tool. */
 export function summaryOf(description: string): string {
 	const paragraph = (description.trim().split(/\n\s*\n/u)[0] ?? "").replace(/\s+/gu, " ").trim();
-	const sentence = /^.*?[.!?](?=\s|$)/u.exec(paragraph)?.[0] ?? paragraph;
+	const sentence = firstSentence(paragraph);
 	return sentence.length > SUMMARY_MAX ? `${sentence.slice(0, SUMMARY_MAX - 1)}…` : sentence;
+}
+
+/** Up to the first ., ! or ? before a space or the end, outside brackets and backticks: in `{ path, machine? }`, `(e.g.
+ * a.b)` or `` `x.y` `` it is part of the sentence, and cutting there left `copy_file`'s line at "{ path, machine?". */
+function firstSentence(paragraph: string): string {
+	let depth = 0;
+	let code = false;
+	for (let index = 0; index < paragraph.length; index++) {
+		const char = paragraph[index]!;
+		if (char === "`") code = !code;
+		else if (code) continue;
+		else if ("([{".includes(char)) depth++;
+		else if (")]}".includes(char)) depth = Math.max(0, depth - 1);
+		else if (depth === 0 && ".!?".includes(char) && (index + 1 === paragraph.length || paragraph[index + 1] === " ")) return paragraph.slice(0, index + 1);
+	}
+	return paragraph;
 }
 
 /** Field shapes too plain to be worth showing: a field without a shape after its name is one of these. */
