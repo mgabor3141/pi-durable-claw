@@ -166,6 +166,7 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				<a id="page" href="/targets">a page</a>
 				<a id="zip" download href="/file.zip">an archive, with a download attribute</a>
 				<a id="renamed" download="report-2026.zip" href="/export?id=5">a file the download attribute names</a>
+				<a id="slowzip" download="named-slow.zip" href="/slowzip">a file the download attribute names, slower than two seconds</a>
 				<a id="slow" href="/slow.bin">a file that takes a moment</a>
 				<a id="endless" download="endless.txt" href="/endless">a text without end, which the download attribute makes the browser's own download</a>
 				<a id="stall" href="/stall">a file whose server stops sending</a>
@@ -191,6 +192,12 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				return;
 			}
 			if (request.url === "/file.zip") return file({ "content-type": "application/zip" }, "zip!");
+			if (request.url === "/slowzip") {
+				// 500 KB of zip in five parts 800 ms apart: longer than the two seconds a taken response waits for its name.
+				response.writeHead(200, { "content-type": "application/zip" });
+				for (let part = 0; part < 5; part += 1) setTimeout(() => (part === 4 ? response.end(Buffer.alloc(100_000, part)) : response.write(Buffer.alloc(100_000, part))), part * 800);
+				return;
+			}
 			if (request.url === "/export?id=5") return file({ "content-type": "application/octet-stream" }, "zip bytes");
 			// Types the browser downloads itself, without being told to.
 			if (request.url === "/data.csv") return file({ "content-type": "text/csv" }, "a,b\n1,2\n");
@@ -556,6 +563,19 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			expect((await readdir(folder)).sort()).toEqual(["file.zip", "report-2026.zip"]);
 			expect(served).toEqual(["GET /file.zip", "GET /export?id=5"]);
 		});
+
+		it("a link with a download attribute to a file that takes more than two seconds is saved once, under the page's name", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			// The click as the call's last action, and with a wait after it, during which the browser's announcement comes.
+			for (const [folder, after] of [["dl17", []], ["dl18", [{ action: "wait" as const, ms: 6_000 }]]] as const) {
+				served.length = 0;
+				const result = await act(sessions, page.sessionId, [{ action: "click", selector: "#slowzip" }, ...after], folder);
+				expect(result.downloads).toEqual([{ url: site("/slowzip"), name: "named-slow.zip", path: join(home, folder, "named-slow.zip"), bytes: 500_000, type: "application/zip" }]);
+				expect(await readdir(join(home, folder))).toEqual(["named-slow.zip"]);
+				expect(served).toEqual(["GET /slowzip"]);
+			}
+		}, 40_000);
 
 		it("a file over the limit is refused from its header, and nothing is kept", async () => {
 			const sessions = new BrowserSessions(() => bridge);

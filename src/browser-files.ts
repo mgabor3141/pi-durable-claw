@@ -500,7 +500,6 @@ export class DownloadCatcher {
 			event.networkId === undefined
 				? new Promise<string | undefined>((resolve) => {
 						give = resolve;
-						setTimeout(() => resolve(undefined), DOWNLOAD_EVENT_MS).unref();
 					})
 				: undefined;
 		if (give !== undefined) this.#taken.set(url, give);
@@ -522,7 +521,8 @@ export class DownloadCatcher {
 			// The body is taken, or refused: the request ends here, and the page stays where it was. Ended only now,
 			// because ending it cuts the body short.
 			await this.#cdp.send("Fetch.failRequest", { requestId, errorReason: "Aborted" }).catch(() => undefined);
-			const name = await named;
+			// The browser announces it only once the request has failed, however long its body took: the wait starts now.
+			const name = named === undefined ? undefined : await Promise.race([named, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), DOWNLOAD_EVENT_MS).unref())]);
 			if (give !== undefined && this.#taken.get(url) === give) this.#taken.delete(url);
 			if (name !== undefined && outcome.path !== undefined && name !== outcome.name) outcome = await this.#folder.rename({ ...outcome, path: outcome.path }, name);
 			this.#ended(begun, outcome);
