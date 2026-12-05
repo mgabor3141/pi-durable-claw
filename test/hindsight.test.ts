@@ -18,6 +18,7 @@ import { Hindsight, hindsightConfig, isChildThread, recallQuery } from "../src/h
 import { COMPACTION_SUMMARY_PREFIX, MEMORY_NOTES_CONTEXT, MEMORY_NOTES_NO_TOOLS, MEMORY_RETAIN_CONTEXT } from "../src/prompts.ts";
 import { object } from "../src/schema.ts";
 import { SecretStore } from "../src/secrets.ts";
+import { structuredOf } from "./structured.ts";
 
 type Seen = { method: string; path: string; auth?: string; body: Record<string, unknown> };
 
@@ -435,11 +436,13 @@ it("the page tools list, search, read, create and change pages: a name, a questi
 	const memory = new Hindsight({ url: server.url, bank: "b" }, log().log);
 	const tool = (name: string) => memory.tools().find((candidate) => candidate.name === name)!;
 	const run = async (name: string, args: unknown) => ((await tool(name).execute(args as never, {} as never, ctx)) as { output: { text: string }[] }).output[0]!.text;
-	const answer = async (name: string, args: unknown) => JSON.parse(await run(name, args)) as unknown;
+	// What a page tool answers is JSON: a script gets it as the value, the same as the text.
+	const answer = async (name: string, args: unknown) => structuredOf(tool(name), await tool(name).execute(args as never, {} as never, ctx));
 	// A node is answered with what a tool can be called with, and a page's question under the name the tools take it
 	// by. Not Hindsight's whole record of it, which is several times the size for every page of a listing.
-	const listed = await run("memory_pages_list", {});
-	expect(JSON.parse(listed)).toEqual({
+	const result = await tool("memory_pages_list").execute({} as never, {} as never, ctx);
+	const listed = (result as { output: { text: string }[] }).output[0]!.text;
+	expect(structuredOf(tool("memory_pages_list"), result)).toEqual({
 		roots: [
 			{ id: "f", kind: "folder", name: "People", children: [{ id: "p", kind: "page", name: "Profile", sourceQuery: "Who is Gábor?" }] },
 			{ id: "e", kind: "folder", name: "Empty", children: [] },

@@ -38,7 +38,7 @@ import type { AssistantMessage, Message, Model, SimpleStreamOptions, ToolResultM
 import { defineExtension, defineTool, GenerationTask, hook, ProviderDoc, type ContextView, type ConversationId, type EntryId, type EntryRecord, type Extension, type HookApi, type RunSummary, type ToolRegistration } from "@earendil-works/pi-durable";
 import { HindsightClient } from "@vectorize-io/hindsight-client";
 import { scheduledTaskOf, type MessageContextAnswer, type MessageContextRequest, type ThreadOrigin } from "@mgabor3141/pi-durable-t3";
-import { int, opt, str } from "@earendil-works/pi-schema";
+import { arr, int, opt, recursive, type Schema, str } from "@earendil-works/pi-schema";
 import { MEMORY_NOTES_CONTEXT, MEMORY_NOTES_NO_TOOLS, MEMORY_PAGE_CREATED_NOTE, MEMORY_PAGE_REWRITTEN_NOTE, MEMORY_RETAIN_CONTEXT, MEMORY_RETAIN_DESCRIPTION, MEMORY_PAGES_CREATE_DESCRIPTION, MEMORY_PAGES_CREATE_FOLDER_DESCRIPTION, MEMORY_PAGES_DELETE_DESCRIPTION, MEMORY_PAGES_LIST_DESCRIPTION, MEMORY_PAGES_READ_DESCRIPTION, MEMORY_PAGES_SEARCH_DESCRIPTION, MEMORY_PAGES_UPDATE_DESCRIPTION, MEMORY_RECALL_DESCRIPTION, MEMORY_REFLECT_DESCRIPTION, memoriesBlock, memoriesUnavailable, memoryNotesPrompt } from "./prompts.ts";
 import { askMessage, requestMessages, requestPayload } from "./on-conversation.ts";
 import { answeredOf, cacheHolds } from "./prompt-cache.ts";
@@ -201,7 +201,7 @@ type WikiNode = { readonly id: string; readonly kind: string; readonly name: str
  * the backing model's id, tags, timestamps): no tool here takes any of it, and it is several times the size, for
  * every page of every listing.
  */
-function nodeShown(node: WikiNode, tree: boolean): Record<string, unknown> {
+function nodeShown(node: WikiNode, tree: boolean): ShownNode {
 	return {
 		id: node.id,
 		kind: node.kind,
@@ -210,6 +210,12 @@ function nodeShown(node: WikiNode, tree: boolean): Record<string, unknown> {
 		...(tree && node.kind === "folder" ? { children: (node.children ?? []).map((child) => nodeShown(child, true)) } : {}),
 	};
 }
+
+/** A node as `nodeShown` gives it, outside a tree and in one (with a folder's children), for the page tools' schemas. */
+const NODE_FIELDS = { id: str(), kind: str(), name: str(), sourceQuery: opt(str()) };
+type ShownNode = { id: string; kind: string; name: string; sourceQuery?: string; children?: ShownNode[] };
+const SHOWN_NODE = object(NODE_FIELDS);
+const SHOWN_TREE: Schema<ShownNode> = recursive<ShownNode>("MemoryNode", (node) => object({ ...NODE_FIELDS, children: opt(arr(node)) }));
 
 /** The turns a thread's next memory step asks about: from `first`, the oldest not yet stored, `turns` runs. */
 type Pending = { readonly first: EntryId; readonly turns: number };
@@ -486,6 +492,8 @@ export class Hindsight {
 	tools(): ToolRegistration[] {
 		const bank = this.config.bank;
 		const client = this.#client;
+		// A page tool's answer: JSON text, and the same value for a script.
+		const json = <T>(value: T) => ({ output: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }], structuredOutput: value });
 		return [
 			defineTool({
 				name: "memory_recall",
@@ -534,10 +542,11 @@ export class Hindsight {
 				name: "memory_pages_list",
 				description: MEMORY_PAGES_LIST_DESCRIPTION,
 				parameters: object({}),
+				structuredOutputSchema: object({ roots: arr(SHOWN_TREE) }),
 				callers: ["tools"],
 				async execute(_args, _api, context) {
 					const tree = await client.getKnowledgeBaseTree(bank, stoppedWith(context));
-					return { output: [{ type: "text" as const, text: JSON.stringify({ roots: (tree.roots as readonly WikiNode[]).map((node) => nodeShown(node, true)) }, null, 2) }] };
+					return json({ roots: (tree.roots as readonly WikiNode[]).map((node) => nodeShown(node, true)) });
 				},
 			}),
 			defineTool({
@@ -547,6 +556,7 @@ export class Hindsight {
 					query: str({ minLength: 1, maxLength: 2_000, description: "What to search for." }),
 					limit: opt(int({ minimum: 1, maximum: 50, description: "How many pages to return. Default 10." })),
 				}),
+				structuredOutputSchema: object({ results: arr(object({ id: str(), name: str(), sourceQuery: opt(str()), snippet: str() })) }),
 				callers: ["tools"],
 				async execute(args, _api, context) {
 					const found = await client.searchKnowledgeBase(bank, args.query, {
@@ -555,7 +565,7 @@ export class Hindsight {
 					});
 					// As a node is shown; not the score, which says where a page ranked among these and not how well it fits.
 					const results = found.results.map((result) => ({ id: result.id, name: result.name, ...(typeof result.source_query === "string" ? { sourceQuery: result.source_query } : {}), snippet: result.snippet }));
-					return { output: [{ type: "text" as const, text: JSON.stringify({ results }, null, 2) }] };
+					return json({ results });
 				},
 			}),
 			defineTool({
@@ -579,6 +589,7 @@ export class Hindsight {
 					sourceQuery: str({ minLength: 1, maxLength: 2_000, description: "The one question the page answers, in words." }),
 					parentId: opt(str({ minLength: 1, description: "Folder id to put the page under. Omit for the root." })),
 				}),
+				structuredOutputSchema: object({ id: str(), note: str() }),
 				callers: ["tools"],
 				async execute(args, _api, context) {
 					const created = await client.createKnowledgePage(bank, args.name, args.sourceQuery, {
@@ -586,7 +597,7 @@ export class Hindsight {
 						...stoppedWith(context),
 					});
 					// Hindsight writes the page after it has answered: an agent that reads it back at once is told why it is empty.
-					return { output: [{ type: "text" as const, text: JSON.stringify({ id: created.page_id, note: MEMORY_PAGE_CREATED_NOTE }, null, 2) }] };
+					return json({ id: created.page_id, note: MEMORY_PAGE_CREATED_NOTE });
 				},
 			}),
 			defineTool({
@@ -596,13 +607,14 @@ export class Hindsight {
 					name: str({ minLength: 1, maxLength: 200, description: "The folder name." }),
 					parentId: opt(str({ minLength: 1, description: "Folder id to nest under. Omit for the root." })),
 				}),
+				structuredOutputSchema: SHOWN_NODE,
 				callers: ["tools"],
 				async execute(args, _api, context) {
 					const created = await client.createKnowledgeFolder(bank, args.name, {
 						...(args.parentId === undefined ? {} : { parentId: args.parentId }),
 						...stoppedWith(context),
 					});
-					return { output: [{ type: "text" as const, text: JSON.stringify(nodeShown(created, false), null, 2) }] };
+					return json(nodeShown(created, false));
 				},
 			}),
 			defineTool({
@@ -614,6 +626,7 @@ export class Hindsight {
 					parentId: opt(str({ minLength: 1, description: "Folder id to move it under." })),
 					sourceQuery: opt(str({ minLength: 1, maxLength: 2_000, description: "New question for a page; rebuilds it." })),
 				}),
+				structuredOutputSchema: object({ ...NODE_FIELDS, note: opt(str()) }),
 				callers: ["tools"],
 				async execute(args, _api, context) {
 					const updated = await client.updateKnowledgeNode(bank, args.nodeId, {
@@ -623,7 +636,7 @@ export class Hindsight {
 						...stoppedWith(context),
 					});
 					// A new question is answered after Hindsight has: the page shows its old text until then.
-					return { output: [{ type: "text" as const, text: JSON.stringify({ ...nodeShown(updated, false), ...(args.sourceQuery === undefined ? {} : { note: MEMORY_PAGE_REWRITTEN_NOTE }) }, null, 2) }] };
+					return json({ ...nodeShown(updated, false), ...(args.sourceQuery === undefined ? {} : { note: MEMORY_PAGE_REWRITTEN_NOTE }) });
 				},
 			}),
 			defineTool({
