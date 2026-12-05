@@ -50,9 +50,19 @@ export async function readAttachments(workspace: WorkspaceFiles, paths: readonly
 	if (total > MAX_ATTACH_BYTES) throw new Error(browserAttachTooMuch(total, MAX_ATTACH_BYTES));
 	const files: AttachedFile[] = [];
 	for (const [index, file] of found.entries()) {
-		const bytes = value(await env.readBinaryFile(file.path, context), paths[index]!);
-		// Read whole after the check: a file that grew in between is still held to the limit.
-		if (bytes.length > MAX_ATTACH_FILE_BYTES) throw new Error(browserAttachTooLarge(paths[index]!, bytes.length, MAX_ATTACH_FILE_BYTES));
+		const given = paths[index]!;
+		// The file as opened, and no more of it than the limit allows: one that grew since its size was checked is refused
+		// without being held, and what is not a regular file (a FIFO, which has no end) cannot be opened.
+		const reader = value(await env.openBinaryReader(file.path, undefined, context), given);
+		let bytes: Uint8Array;
+		try {
+			const size = value(await reader.info(context), given).size;
+			if (size > MAX_ATTACH_FILE_BYTES) throw new Error(browserAttachTooLarge(given, size, MAX_ATTACH_FILE_BYTES));
+			bytes = value(await reader.read(0, MAX_ATTACH_FILE_BYTES + 1, context), given);
+		} finally {
+			await reader.close(context);
+		}
+		if (bytes.length > MAX_ATTACH_FILE_BYTES) throw new Error(browserAttachTooLarge(given, bytes.length, MAX_ATTACH_FILE_BYTES));
 		files.push({ name: file.name, mimeType: "", buffer: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) });
 	}
 	const read = files.reduce((sum, file) => sum + file.buffer.length, 0);

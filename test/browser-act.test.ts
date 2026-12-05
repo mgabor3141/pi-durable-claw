@@ -12,7 +12,7 @@ import type { AddressInfo } from "node:net";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { BrowserSessions, browserTools, type SharedBrowserProvider } from "../src/browser.ts";
-import { DownloadFolder, type WorkspaceFiles } from "../src/browser-files.ts";
+import { DownloadFolder, readAttachments, type WorkspaceFiles } from "../src/browser-files.ts";
 import { fitForModels, imageSize } from "../src/images.ts";
 import { BROWSER_DOWNLOAD_ERRORS, BROWSER_NOTES, browserSnapshotPrompt, browserAttachTarget, browserAttachTooLarge, browserAttachTooMuch, browserNoFileChooser, browserPointOutside, browserViewChanged } from "../src/prompts.ts";
 import { CHROMIUM, launchChromium, type LaunchedChromium } from "./fixtures/chromium.ts";
@@ -28,7 +28,7 @@ describe("the size a screenshot of the view is drawn at", () => {
 	});
 });
 
-describe("a download's file in the workspace", () => {
+describe("files in the workspace, without a browser", () => {
 	it("a download stopped with its thread leaves no half file", async () => {
 		const home = await mkdtemp(join(tmpdir(), "claw-browser-files-"));
 		try {
@@ -39,6 +39,42 @@ describe("a download's file in the workspace", () => {
 			const outcome = await folder.save({ url: "http://shop.test/a.bin", name: "a.bin" }, async () => ((pieces += 1) === 2 ? (cancel(), Buffer.alloc(10)) : Buffer.alloc(10)), Date.now() + 10_000);
 			expect(outcome.error).toMatch(/^it could not be saved: /u);
 			expect(await readdir(join(home, "stopped"))).toEqual([]);
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
+	});
+
+	it("an attached file that grew after its size was checked is refused without being read whole", async () => {
+		const home = await mkdtemp(join(tmpdir(), "claw-browser-files-"));
+		try {
+			await writeFile(join(home, "grown.bin"), "");
+			await truncate(join(home, "grown.bin"), 21 * 1024 * 1024);
+			const env = new NodeExecutionEnv({ cwd: home });
+			// The environment says the file is small when its size is checked, and counts the bytes it hands over.
+			let largest = 0;
+			const counted = <T extends { ok: boolean; value?: unknown }>(result: T): T => {
+				if (result.ok && result.value instanceof Uint8Array) largest = Math.max(largest, result.value.length);
+				return result;
+			};
+			const spied = new Proxy(env, {
+				get(target, key) {
+					if (key === "fileInfo") return async (path: string, context: never) => {
+						const info = await target.fileInfo(path, context);
+						return info.ok ? { ok: true, value: { ...info.value, size: 10 } } : info;
+					};
+					if (key === "readBinaryFile") return async (path: string, context: never) => counted(await target.readBinaryFile(path, context));
+					if (key === "openBinaryReader") return async (path: string, options: never, context: never) => {
+						const opened = await target.openBinaryReader(path, options, context);
+						if (!opened.ok) return opened;
+						const reader = opened.value;
+						return { ok: true, value: { info: (c: never) => reader.info(c), read: async (offset: number, length: number, c: never) => counted(await reader.read(offset, length, c)), scanLines: (o: never, c: never) => reader.scanLines(o, c), close: (c: never) => reader.close(c) } };
+					};
+					const value: unknown = Reflect.get(target, key);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			await expect(readAttachments({ env: spied, context: BACKGROUND_CONTEXT }, ["grown.bin"])).rejects.toThrow(browserAttachTooLarge("grown.bin", 21 * 1024 * 1024, 20 * 1024 * 1024));
+			expect(largest).toBeLessThanOrEqual(20 * 1024 * 1024 + 1);
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}
