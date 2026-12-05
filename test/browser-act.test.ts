@@ -407,12 +407,19 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			expect(await logOf(sessions, page.sessionId)).toBe(`${line("notes.txt", "text/plain", Buffer.from("Some notes\n"))}\n`);
 		});
 
-		it("to the file chooser a click opens, by selector or at a point", async () => {
+		// Two tests, one for each path, so that a failure names its path (one run in about a dozen failed once, not reproduced).
+		it("to the file chooser a click on a selector opens", async () => {
 			const sessions = new BrowserSessions(() => bridge);
 			const page = await sessions.open(THREAD, { url: site("/upload") });
 			await sessions.act(THREAD, page.sessionId, [{ action: "attach", selector: "#choose", files: ["all-bytes.bin"] }], undefined, workspace);
+			expect(await logOf(sessions, page.sessionId)).toBe(`${line("all-bytes.bin", "application/octet-stream", bytes)}\n`);
+		});
+
+		it("to the file chooser a click at a point opens", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/upload") });
 			await sessions.act(THREAD, page.sessionId, [{ action: "attach", x: 550, y: 120, files: ["notes.txt"] }], undefined, workspace);
-			expect(await logOf(sessions, page.sessionId)).toBe(`${line("all-bytes.bin", "application/octet-stream", bytes)}\n${line("notes.txt", "text/plain", Buffer.from("Some notes\n"))}\n`);
+			expect(await logOf(sessions, page.sessionId)).toBe(`${line("notes.txt", "text/plain", Buffer.from("Some notes\n"))}\n`);
 		});
 
 		it("a click that opens no chooser says so, and attaches nothing", async () => {
