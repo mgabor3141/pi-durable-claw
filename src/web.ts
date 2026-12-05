@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
-import { WEB_FETCH_TOOL_DESCRIPTION, WEB_SEARCH_TOOL_DESCRIPTION, untrusted, webPagePrompt } from "./prompts.ts";
+import { WEB_FETCH_TOOL_DESCRIPTION, WEB_SEARCH_TOOL_DESCRIPTION, headed, webPagePrompt } from "./prompts.ts";
 import { arr, int, opt, str, union } from "@earendil-works/pi-schema";
 import { literal, object } from "./schema.ts";
 import { setting, type Env } from "./env.ts";
@@ -311,7 +311,7 @@ function searchTool(searxngUrl: string): ToolRegistration {
 			callers: ["tools"],
 			async execute(args, _api, context) {
 				const output = await searchWeb(searxngUrl, args.query, { maxResults: args.max_results, timeRange: args.time_range, signal: context.abortSignal });
-				const text = untrusted("web-search", args.query, JSON.stringify(output.results, null, 2));
+				const text = headed(args.query, JSON.stringify(output.results, null, 2));
 				return { output: [{ type: "text", text }], structuredOutput: output as unknown as JsonValue };
 			},
 		});

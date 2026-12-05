@@ -347,9 +347,14 @@ export function untrusted(label: string, source: string, content: string): strin
 	return `<untrusted-${label} source="${source.replaceAll('"', "&quot;")}">\n${content}\n</untrusted-${label}>`;
 }
 
+/** A block of a tool's result: a header line naming what follows, then the text. */
+export function headed(title: string, content: string): string {
+	return `=== ${title} ===\n${content}`;
+}
+
 /** `web_fetch`'s result: a header naming the page, and where it ended when that is another URL, then the page. */
 export function webPagePrompt(url: string, finalUrl: string, markdown: string): string {
-	return `=== ${finalUrl === url ? url : `${url} -> ${finalUrl}`} ===\n${markdown}`;
+	return headed(finalUrl === url ? url : `${url} -> ${finalUrl}`, markdown);
 }
 
 export function browserSnapshotPrompt(snapshot: {

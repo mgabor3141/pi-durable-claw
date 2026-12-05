@@ -113,7 +113,7 @@ describe("web view", () => {
 	});
 });
 
-describe("web_fetch's result", () => {
+describe("what the web tools return", () => {
 	afterEach(() => vi.unstubAllGlobals());
 	const run = (tool: unknown, url: string) => (tool as { execute: (args: unknown, api: unknown, context: unknown) => Promise<unknown> }).execute({ url }, {}, { abortSignal: undefined });
 
@@ -129,6 +129,13 @@ describe("web_fetch's result", () => {
 		expect(await run(tool, "https://example.com/start")).toEqual({
 			output: [{ type: "text", text: "=== https://example.com/start -> https://example.com/end ===\n# Moved" }],
 		});
+	});
+
+	it("web_search's text is a header naming the query, then the results", async () => {
+		const [tool] = webTools({ searxngUrl: SEARXNG });
+		vi.stubGlobal("fetch", fakeFetch(async () => response({ results: [{ title: "One", url: "https://one.example", content: "first" }] })));
+		const result = await (tool as { execute: (args: unknown, api: unknown, context: unknown) => Promise<{ output: unknown }> }).execute({ query: "rust" }, {}, { abortSignal: undefined });
+		expect(result.output).toEqual([{ type: "text", text: `=== rust ===\n${JSON.stringify([{ title: "One", url: "https://one.example", snippet: "first" }], null, 2)}` }]);
 	});
 });
 
