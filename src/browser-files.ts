@@ -70,6 +70,8 @@ function value<T>(result: { ok: true; value: T } | { ok: false; error: Error }, 
 export const MAX_DOWNLOAD_BYTES = MAX_DOWNLOAD_MB * 1024 * 1024;
 /** One read of a download from the browser, and one write of it to the workspace. */
 const DOWNLOAD_CHUNK_BYTES = 1024 * 1024;
+/** How long a response taken as the browser's own download waits for the browser to announce it, with its name. */
+export const DOWNLOAD_EVENT_MS = 2_000;
 /** Where downloads go when the call names no folder. */
 export const DEFAULT_DOWNLOAD_FOLDER = "~/Downloads";
 /** The longest name a download is saved under, in characters; a longer one keeps its end (the extension). */
@@ -247,6 +249,23 @@ export class DownloadFolder {
 		}
 	}
 
+	/** A saved file under the name given (or the first free one like it); as it was when it cannot be moved. */
+	async rename(saved: DownloadOutcome & { readonly path: string }, wanted: string): Promise<DownloadOutcome> {
+		const { env, context } = this.#workspace;
+		const folder = saved.path.slice(0, saved.path.lastIndexOf("/"));
+		let held: string | undefined;
+		try {
+			const name = await this.#free(folder, wanted);
+			held = `${folder}/${name}`;
+			written(await env.renameFile(saved.path, held, context));
+			return { ...saved, name, path: held };
+		} catch {
+			return saved;
+		} finally {
+			if (held !== undefined) WRITING.delete(held);
+		}
+	}
+
 	#folder(): Promise<string> {
 		this.#path ??= (async () => {
 			const { env, context } = this.#workspace;
@@ -333,6 +352,11 @@ export class DownloadCatcher {
 	readonly #deadline: number;
 	readonly #work = new Set<Promise<void>>();
 	readonly #outcomes: DownloadOutcome[] = [];
+	/**
+	 * Responses taken as files that were the browser's own downloads (a link with a `download` attribute), by address:
+	 * the browser announces the download after its response was taken, with the name the page gave it.
+	 */
+	readonly #taken = new Map<string, (name: string) => void>();
 	/** Navigations this call let through that sent a body: their address, if the browser then downloads the answer. */
 	readonly #sent = new Set<string>();
 	readonly #onPaused = (event: PausedResponse) => this.#track(this.#paused(event));
@@ -414,21 +438,36 @@ export class DownloadCatcher {
 		const type = mediaType(headers["content-type"]);
 		const declared = Number(headers["content-length"]);
 		const source = { url, name: downloadName(headers["content-disposition"], url), ...(type === undefined ? {} : { type }), ...(Number.isFinite(declared) && headers["content-length"] !== undefined ? { length: declared } : {}) };
+		// No network id: the request is not a navigation but a download the browser began itself, and it says so later.
+		let give: ((name: string) => void) | undefined;
+		const named =
+			event.networkId === undefined
+				? new Promise<string | undefined>((resolve) => {
+						give = resolve;
+						setTimeout(() => resolve(undefined), DOWNLOAD_EVENT_MS).unref();
+					})
+				: undefined;
+		if (give !== undefined) this.#taken.set(url, give);
+		let outcome!: DownloadOutcome;
 		let stream: string | undefined;
 		try {
 			if (source.length !== undefined && source.length > MAX_DOWNLOAD_BYTES) {
-				this.#outcomes.push(await this.#folder.save(source, async () => undefined, this.#deadline));
+				outcome = await this.#folder.save(source, async () => undefined, this.#deadline);
 				return;
 			}
 			stream = (await this.#cdp.send("Fetch.takeResponseBodyAsStream", { requestId })).stream;
-			this.#outcomes.push(await this.#folder.save(source, this.#pieces(stream), this.#deadline));
+			outcome = await this.#folder.save(source, this.#pieces(stream), this.#deadline);
 		} catch (error) {
-			this.#outcomes.push({ url, name: source.name, error: BROWSER_DOWNLOAD_ERRORS.unsaved(error instanceof Error ? error.message : String(error)) });
+			outcome = { url, name: source.name, error: BROWSER_DOWNLOAD_ERRORS.unsaved(error instanceof Error ? error.message : String(error)) };
 		} finally {
 			if (stream !== undefined) await this.#cdp.send("IO.close", { handle: stream }).catch(() => undefined);
 			// The body is taken, or refused: the request ends here, and the page stays where it was. Ended only now,
 			// because ending it cuts the body short.
 			await this.#cdp.send("Fetch.failRequest", { requestId, errorReason: "Aborted" }).catch(() => undefined);
+			const name = await named;
+			if (give !== undefined && this.#taken.get(url) === give) this.#taken.delete(url);
+			if (name !== undefined && outcome.path !== undefined && name !== outcome.name) outcome = await this.#folder.rename({ ...outcome, path: outcome.path }, name);
+			this.#outcomes.push(outcome);
 		}
 	}
 
@@ -438,6 +477,13 @@ export class DownloadCatcher {
 		const name = downloadName(undefined, url, download.suggestedFilename());
 		// The browser's own copy would go to a folder of its container that nothing reads.
 		await download.cancel().catch(() => undefined);
+		const taken = this.#taken.get(url);
+		if (taken !== undefined) {
+			// Its response was taken already: what is new is the name the page gave it.
+			this.#taken.delete(url);
+			taken(name);
+			return;
+		}
 		try {
 			if (url.startsWith("data:")) {
 				// Decoded here: the address is the file, and it is already in the harness's memory.
@@ -521,6 +567,8 @@ export class DownloadCatcher {
 interface PausedResponse {
 	readonly requestId: string;
 	readonly request: { readonly url: string; readonly method: string };
+	/** The request's id in the Network domain; none for a download the browser began itself, which is not a navigation. */
+	readonly networkId?: string;
 	readonly responseStatusCode?: number;
 	readonly responseHeaders?: readonly { readonly name: string; readonly value: string }[];
 }

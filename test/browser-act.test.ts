@@ -95,6 +95,8 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				<a id="data" download="data.txt" href="data:text/plain;base64,${Buffer.from("data bytes").toString("base64")}">a data: address</a>
 				<a id="huge" href="/huge.bin">a file over the limit</a>
 				<a id="page" href="/targets">a page</a>
+				<a id="zip" download href="/file.zip">an archive, with a download attribute</a>
+				<a id="renamed" download="report-2026.zip" href="/export?id=5">a file the download attribute names</a>
 				<a id="slow" href="/slow.bin">a file that takes a moment</a>
 				<a id="stall" href="/stall">a file whose server stops sending</a>
 				<script>document.getElementById("blob").href = URL.createObjectURL(new Blob(["made by the page"], { type: "text/plain" }));</script>`;
@@ -118,6 +120,8 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 				response.write(Buffer.alloc(1024));
 				return;
 			}
+			if (request.url === "/file.zip") return file({ "content-type": "application/zip" }, "zip!");
+			if (request.url === "/export?id=5") return file({ "content-type": "application/octet-stream" }, "zip bytes");
 			// Types the browser downloads itself, without being told to.
 			if (request.url === "/data.csv") return file({ "content-type": "text/csv" }, "a,b\n1,2\n");
 			if (request.url === "/doc.pdf") return file({ "content-type": "application/pdf" }, "%PDF-1.4\n%%EOF\n");
@@ -437,6 +441,20 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 			expect(result.downloads).toEqual([{ url: site("/report"), name: "résumé.csv", path: join(home, "dl11", "résumé.csv"), bytes: Buffer.byteLength("asked,month=2026-11\n"), type: "text/csv" }]);
 			expect(served).toEqual(["POST /report"]);
 		}, 40_000);
+
+		it("a link with a download attribute to a file is saved once, under the name the page gave it", async () => {
+			const sessions = new BrowserSessions(() => bridge);
+			const page = await sessions.open(THREAD, { url: site("/downloads") });
+			served.length = 0;
+			const result = await act(sessions, page.sessionId, [{ action: "click", selector: "#zip" }, { action: "click", selector: "#renamed" }], "dl12");
+			const folder = join(home, "dl12");
+			expect(result.downloads).toEqual([
+				{ url: site("/file.zip"), name: "file.zip", path: join(folder, "file.zip"), bytes: 4, type: "application/zip" },
+				{ url: site("/export?id=5"), name: "report-2026.zip", path: join(folder, "report-2026.zip"), bytes: 9, type: "application/octet-stream" },
+			]);
+			expect((await readdir(folder)).sort()).toEqual(["file.zip", "report-2026.zip"]);
+			expect(served).toEqual(["GET /file.zip", "GET /export?id=5"]);
+		});
 
 		it("a file over the limit is refused from its header, and nothing is kept", async () => {
 			const sessions = new BrowserSessions(() => bridge);

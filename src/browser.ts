@@ -33,7 +33,7 @@ import {
 } from "./prompts.ts";
 import { arr, bool, int, num, opt, str, union } from "@earendil-works/pi-schema";
 import { fitForModels, imageSize } from "./images.ts";
-import { DownloadCatcher, DownloadFolder, readAttachments, type DownloadOutcome, type WorkspaceFiles } from "./browser-files.ts";
+import { DOWNLOAD_EVENT_MS, DownloadCatcher, DownloadFolder, readAttachments, type DownloadOutcome, type WorkspaceFiles } from "./browser-files.ts";
 import { literal, object } from "./schema.ts";
 import { settingList } from "./env.ts";
 
@@ -71,8 +71,6 @@ const MAX_SCREENSHOT_BYTES = 4_000_000;
 const MAX_EVALUATE_CHARS = 20_000;
 /** What of a call's time its downloads leave for the page's last read and the answer. */
 const DOWNLOAD_MARGIN_MS = 8_000;
-/** How long a goto that became the browser's own download waits for the download to reach the catcher. */
-const DOWNLOAD_EVENT_MS = 2_000;
 /** How long a bot wall's interstitial (Cloudflare's "Just a moment") gets to let the browser through by itself. */
 const INTERSTITIAL_MS = 8_000;
 /** How many pages that went away are remembered, so a call on one can say what happened to it. */
@@ -392,13 +390,13 @@ export class BrowserSessions {
 						throw new Error(`action ${index + 1} (${action.action}) failed: ${error instanceof Error ? error.message : String(error)}${saved.length === 0 ? "" : ` ${browserDownloadsBefore(saved)}`}`);
 					}
 				}
-				// The downloads end before the page is read: a navigation whose response is still being taken is pending, and a
-				// read would wait for it.
-				const saved = await downloads();
 				const limit = snapshotLimit(maxChars);
 				// Where the actions went to another address, the page may first show a bot wall's interstitial.
 				const went = actions.some((action) => action.action === "goto" || action.action === "back" || action.action === "forward" || action.action === "reload");
 				const read = went ? await this.arrive(session, limit) : await this.reader(session.page, limit, { activity: session.activity });
+				// After the read, which gives a download the last action began a moment to reach the catcher (a link with a
+				// `download` attribute: the click does not wait for it). A read is bounded, and so is every download.
+				const saved = await downloads();
 				const snapshot = this.snapshotOf(session, read, limit, false, saved);
 				return evaluated.length === 0 ? snapshot : { ...snapshot, evaluated: clip(evaluated.join("\n\n"), MAX_EVALUATE_CHARS).text };
 			} finally {
