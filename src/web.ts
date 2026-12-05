@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
-import { WEB_FETCH_TOOL_DESCRIPTION, WEB_SEARCH_TOOL_DESCRIPTION, untrusted } from "./prompts.ts";
+import { WEB_FETCH_TOOL_DESCRIPTION, WEB_SEARCH_TOOL_DESCRIPTION, untrusted, webPagePrompt } from "./prompts.ts";
 import { arr, int, opt, str, union } from "@earendil-works/pi-schema";
 import { literal, object } from "./schema.ts";
 import { setting, type Env } from "./env.ts";
@@ -365,19 +365,14 @@ function fetchTool(readerUrl: string, fallback?: BrowserPageReader): ToolRegistr
 			parameters: object({
 				url: str({ minLength: 1, maxLength: 4_000 }),
 			}),
-			structuredOutputSchema: object({
-				url: str(),
-				finalUrl: str(),
-				markdown: str(),
-			}),
+			// No output schema: a script gets the text, the page as the model would read it.
 			callers: ["tools"],
 			async execute(args, _api, context) {
 				const page = await fetchWithFallback(readerUrl, args.url, fallback, { signal: context.abortSignal });
-				const text = untrusted("web-page", page.finalUrl, page.markdown);
-				return {
-					output: [{ type: "text", text }],
-					structuredOutput: page as unknown as JsonValue,
-				};
+				// Parsed again so that a reader's unnormalized URL ("https://x.com" for "https://x.com/") is no move.
+				const finalUrl = new URL(page.finalUrl).href;
+				const text = webPagePrompt(page.finalUrl, page.markdown, finalUrl === page.url ? {} : { finalUrl });
+				return { output: [{ type: "text", text }] };
 			},
 		});
 }
