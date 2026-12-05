@@ -34,11 +34,13 @@ function fakeApi(text: string, summary = "a summary") {
 }
 
 describe("summarize", () => {
-	it("reads a workspace file and sends it to the selected model", async () => {
+	it("reads a workspace file and sends it to the selected model; a script gets the summary as a string", async () => {
 		const { api, seen } = fakeApi("page text", "answer");
 		const tool = summarizeTools()[0]!;
+		// No output schema is what makes a script's declaration of the tool say it resolves to a string.
+		expect((tool as { structuredOutputSchema?: unknown }).structuredOutputSchema).toBeUndefined();
 		const result = await (tool as any).execute({ path: "/home/agent/long-page.md", instruction: "What changed?" }, api, context);
-		expect(result.structuredOutput).toEqual({ summary: "answer" });
+		expect(result).toEqual({ output: [{ type: "text", text: "answer" }] });
 		expect(seen()).toContain("page text");
 		expect(seen()).toContain("What changed?");
 	});

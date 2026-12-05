@@ -1,4 +1,3 @@
-import type { JsonValue } from "@earendil-works/chord/json";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { TextGenerationModel } from "@mgabor3141/pi-durable-t3";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -28,7 +27,7 @@ export function summarizeTools(late: { readonly bridge?: { textGenerationModel()
 				text: opt(str({ minLength: 1, maxLength: MAX_INPUT_CHARS, description: SUMMARIZE_TEXT_DESCRIPTION })),
 				instruction: opt(str({ maxLength: MAX_INSTRUCTION_CHARS, description: SUMMARIZE_INSTRUCTION_DESCRIPTION })),
 			}),
-			structuredOutputSchema: object({ summary: str() }),
+			// No output schema: a script gets the summary itself, a string.
 			callers: ["tools"],
 			async execute(args, api, context) {
 				if ((args.path === undefined) === (args.text === undefined)) throw new Error("summarize needs exactly one of path or text");
@@ -64,7 +63,7 @@ export function summarizeTools(late: { readonly bridge?: { textGenerationModel()
 				if (reply.stopReason === "error" || reply.stopReason === "aborted") throw new Error(reply.errorMessage ?? reply.stopReason);
 				const summary = textOf(reply).slice(0, MAX_SUMMARY_CHARS);
 				if (summary === "") throw new Error("summarize returned no text");
-				return { output: [{ type: "text", text: summary }], structuredOutput: { summary } as unknown as JsonValue };
+				return { output: [{ type: "text", text: summary }] };
 			},
 		}),
 	];
