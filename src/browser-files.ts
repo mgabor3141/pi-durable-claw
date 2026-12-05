@@ -81,6 +81,9 @@ const FINISH_GRACE_MS = 1_000;
 export const DOWNLOAD_EVENT_MS = 2_000;
 /** Where downloads go when the call names no folder. */
 export const DEFAULT_DOWNLOAD_FOLDER = "~/Downloads";
+/** The longest media type and address a download is told with, in characters. */
+const MAX_TYPE_CHARS = 100;
+const MAX_URL_CHARS = 2_000;
 /** The longest name a download is saved under, in characters; a longer one keeps its end (the extension). */
 const MAX_NAME_CHARS = 120;
 
@@ -138,9 +141,16 @@ export function isDownload(status: number, headers: Readonly<Record<string, stri
 	return type !== undefined && (DOWNLOADED_TYPES.has(type) || DOWNLOADED_TYPE_PREFIXES.some((prefix) => type.startsWith(prefix)));
 }
 
+/** An address as the model is told it: a `data:` one is the file itself, and any is cut to a length. */
+function toldUrl(url: string): string {
+	if (url.startsWith("data:")) return `${url.slice(0, 60)}…`;
+	return url.length > MAX_URL_CHARS ? `${url.slice(0, MAX_URL_CHARS)}…` : url;
+}
+
+/** A header's media type, if it is one: the server's text goes to the model, so nothing but a type is kept. */
 function mediaType(header: string | undefined): string | undefined {
 	const type = header?.split(";")[0]?.trim().toLowerCase();
-	return type === undefined || type === "" ? undefined : type;
+	return type !== undefined && type.length <= MAX_TYPE_CHARS && /^[a-z0-9][a-z0-9.+_-]*\/[a-z0-9][a-z0-9.+_-]*$/u.test(type) ? type : undefined;
 }
 
 /**
@@ -226,7 +236,7 @@ export class DownloadFolder {
 	/** Save the pieces under the name (or the first free one like it); the outcome says where, or why not. */
 	async save(source: { url: string; name: string; type?: string; length?: number }, pieces: Pieces, deadline: number): Promise<DownloadOutcome> {
 		const { env, context } = this.#workspace;
-		const url = source.url.startsWith("data:") ? `${source.url.slice(0, 60)}…` : source.url;
+		const url = toldUrl(source.url);
 		const told = { url, name: source.name, ...(source.type === undefined ? {} : { type: source.type }) };
 		if (source.length !== undefined && source.length > MAX_DOWNLOAD_BYTES) return { ...told, error: BROWSER_DOWNLOAD_ERRORS.tooLarge(source.length, MAX_DOWNLOAD_BYTES, false) };
 		if (this.#files >= MAX_DOWNLOAD_FILES) return { ...told, error: BROWSER_DOWNLOAD_ERRORS.tooMany(MAX_DOWNLOAD_FILES) };
@@ -481,7 +491,7 @@ export class DownloadCatcher {
 					})
 				: undefined;
 		if (give !== undefined) this.#taken.set(url, give);
-		const begun = { url, name: source.name };
+		const begun = { url: toldUrl(url), name: source.name };
 		this.#begun.add(begun);
 		let outcome!: DownloadOutcome;
 		let stream: string | undefined;
@@ -493,7 +503,7 @@ export class DownloadCatcher {
 			stream = (await this.#cdp.send("Fetch.takeResponseBodyAsStream", { requestId })).stream;
 			outcome = await this.#folder.save(source, this.#pieces(stream), this.#deadline);
 		} catch (error) {
-			outcome = { url, name: source.name, error: BROWSER_DOWNLOAD_ERRORS.unsaved(error instanceof Error ? error.message : String(error)) };
+			outcome = { ...begun, error: BROWSER_DOWNLOAD_ERRORS.unsaved(error instanceof Error ? error.message : String(error)) };
 		} finally {
 			if (stream !== undefined) await this.#cdp.send("IO.close", { handle: stream }).catch(() => undefined);
 			// The body is taken, or refused: the request ends here, and the page stays where it was. Ended only now,
@@ -519,7 +529,7 @@ export class DownloadCatcher {
 			taken(name);
 			return;
 		}
-		const begun = { url: url.startsWith("data:") ? `${url.slice(0, 60)}…` : url, name };
+		const begun = { url: toldUrl(url), name };
 		this.#begun.add(begun);
 		this.#ended(begun, await this.#take(url, name).catch((error: unknown) => ({ ...begun, error: error instanceof DownloadFailure ? error.message : BROWSER_DOWNLOAD_ERRORS.unsaved(error instanceof Error ? error.message : String(error)) })));
 	}
