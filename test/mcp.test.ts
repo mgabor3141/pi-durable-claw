@@ -295,11 +295,14 @@ describe("the MCP manager", () => {
 		const OAUTH = "oauth-access-0123456789abcdef";
 		// A server that says what it was sent when it refuses it, as servers do ("invalid token Bearer …"); this one also
 		// names an OAuth token of the harness's, to show that one scrubbed too.
+		// It answers each request with that request's id: pi-mcp (1.8.0) follows a refused `initialize` with `server/discover`.
 		const server = createServer((request, response) => {
-			request.resume();
+			let body = "";
+			request.on("data", (chunk: Buffer) => void (body += chunk));
 			request.on("end", () => {
+				const { id } = JSON.parse(body) as { id: unknown };
 				response.writeHead(200, { "content-type": "application/json" });
-				response.end(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32001, message: `invalid credentials: ${String(request.headers.authorization)}, not ${OAUTH}` } }));
+				response.end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32001, message: `invalid credentials: ${String(request.headers.authorization)}, not ${OAUTH}` } }));
 			});
 		});
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
