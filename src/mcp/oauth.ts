@@ -100,7 +100,8 @@ export class McpOAuth {
 	}
 
 	/**
-	 * Start a sign-in: the link to give the user, or `undefined` when the stored sign-in could be renewed without one.
+	 * Start a sign-in: the link to give the user and the redirect URI it carries (the address can move while this runs), or
+	 * `undefined` when the stored sign-in could be renewed without one.
 	 *
 	 * `refused`: the server no longer accepts the stored sign-in. A refresh token would be tried, and its refusal would say
 	 * whether the server still knows the client it registered for us. Without one nothing says so: a server that forgot
@@ -108,7 +109,7 @@ export class McpOAuth {
 	 * So such a sign-in starts from nothing, with discovery and registration done again. One that only lacks a scope
 	 * keeps what it has: the new one asks for that scope on top.
 	 */
-	async login(server: string, url: string, config: McpServerConfig, refused = false): Promise<string | undefined> {
+	async login(server: string, url: string, config: McpServerConfig, refused = false): Promise<{ link: string; redirectUri: string } | undefined> {
 		const tokens = this.#store.oauthState(server)?.tokens;
 		if (refused && !this.wantsScope(server) && tokens !== undefined && tokens.refresh_token === undefined) await this.#store.saveOAuthState(server, undefined);
 		const redirectUrl = this.redirectUrl;
@@ -117,7 +118,7 @@ export class McpOAuth {
 		// A server has one sign-in at a time: pi-mcp keeps one `state` and verifier per server, so an older link is dead.
 		for (const [state, pending] of this.#pending) if (pending.server === server) this.#pending.delete(state);
 		this.#pending.set(started.state, { server, authorization: started, redirectUrl });
-		return started.authorizationUrl;
+		return { link: started.authorizationUrl, redirectUri: started.redirectUrl };
 	}
 
 	/** Finish a sign-in from the redirect's query (`code`, `state`, `iss`, or `error`). Answers the server it signed in. */

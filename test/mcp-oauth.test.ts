@@ -129,6 +129,27 @@ it("a sign-in comes back to where the host is reached now; one started before th
 	expect(manager.status("docs")).toEqual({ status: "connected" });
 });
 
+it("the redirect URI mcp's login answers is the one its link carries, when the address moves during the login", async () => {
+	const { base, fake } = await fakeServer();
+	const dir = await mkdtemp(join(tmpdir(), "pdc-oauth-"));
+	cleanup.push(() => rm(dir, { recursive: true, force: true }));
+	const config = join(dir, "mcp.json");
+	await writeFile(config, JSON.stringify({ mcpServers: { docs: { type: "http", url: `${base}/mcp` } } }));
+	const secrets = new SecretStore(join(dir, "secrets.json"));
+	// Remote access comes on while the login registers its client.
+	const oauth = new McpOAuth({ redirectUrl: () => (fake.registered === 0 ? "http://127.0.0.1:4999" : "https://claw.example.ts.net") + "/host/oauth/callback", store: secrets, secrets });
+	const manager = new McpManager({ source: fileSource(config), secrets, oauth, connectTimeoutMs: 5000, retryDelaysMs: [60_000] });
+	cleanup.push(() => manager.close());
+	await manager.load();
+	manager.attach(createRegistry());
+	await manager.start();
+	const tool = manager.extension().tools!.find((candidate) => candidate.name === "mcp")!;
+	const login = structuredOf(tool, await tool.execute({ action: "login", server: "docs" } as never, {} as never, {} as never)) as Record<string, string>;
+	expect(fake.registered).toBe(1);
+	expect(new URL(login.signInUrl).searchParams.get("redirect_uri")).toBe("http://127.0.0.1:4999/host/oauth/callback");
+	expect(login.redirectUri).toBe("http://127.0.0.1:4999/host/oauth/callback");
+});
+
 it("a server with its own Authorization header does not sign in", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "pdc-oauth-"));
 	cleanup.push(() => rm(dir, { recursive: true, force: true }));
