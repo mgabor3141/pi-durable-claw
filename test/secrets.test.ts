@@ -367,3 +367,26 @@ it("a text the bridge cut with \"…\" inside a saved secret's value gives the s
 	expect(found.structuredOutput).toEqual({ matches: [{ snippet: "…my token is ${GITHUB_TOKEN}…, and ghp… is not one" }] });
 	expect(found.output[0]!.text).toBe(JSON.stringify(found.structuredOutput));
 });
+
+it("every other bridge tool, and one the bridge adds later, gives a saved secret's value back as its name in what it returns; its arguments go through as written", async () => {
+	const { secrets } = await store();
+	// A task's prompt, a project's script, a title: text a person wrote, returned as written.
+	const names = ["list_scheduled_tasks", "t3_project_read", "t3_thread_update", "thread_cancel", "run_scheduled_task_now", "t3_tool_of_a_later_bridge"];
+	const seen: unknown[] = [];
+	const tools = names.map((name) => ({
+		name,
+		description: "returns what a person wrote",
+		parameters: object({}),
+		async execute(args: unknown) {
+			seen.push(args);
+			const value = { text: "API_KEY=ghp_0123456789abcdef npm run dev" };
+			return { output: [{ type: "text", text: JSON.stringify(value) }], structuredOutput: value };
+		},
+	})) as unknown as ToolRegistration[];
+	for (const tool of withThreadSecrets(tools, secrets, log)) {
+		const result = (await tool.execute({ title: "ghp_0123456789abcdef" } as never, api([]), {} as never)) as { output: { text: string }[]; structuredOutput: unknown };
+		expect(result.structuredOutput, tool.name).toEqual({ text: "API_KEY=${GITHUB_TOKEN} npm run dev" });
+		expect(result.output[0]!.text, tool.name).toBe(JSON.stringify({ text: "API_KEY=${GITHUB_TOKEN} npm run dev" }));
+	}
+	expect(seen).toEqual(names.map(() => ({ title: "ghp_0123456789abcdef" })));
+});
