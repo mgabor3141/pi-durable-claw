@@ -398,7 +398,7 @@ export class BrowserBroker {
 			return browser;
 		} catch (error) {
 			await browser?.close().catch(() => undefined);
-			if ((this.#state as BrokerState) === "closed") throw error;
+			if ((this.#state as BrokerState) === "closed") throw new BrokerError("the browser broker is closed");
 			this.#lastError = this.#withoutToken(message(error));
 			this.#slotTaken = /\b429\b|too many requests/iu.test(this.#lastError);
 			// Another client holding the only slot will not let go soon: wait longer.

@@ -199,6 +199,31 @@ describe("a broker closed while it connects", () => {
 			await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 		}
 	});
+
+	it("answers a connect that fails after close as closed, and starts no backoff", async () => {
+		const { dir, paths } = await scratch();
+		let fail!: (error: Error) => void;
+		const logged: string[] = [];
+		const broker = new BrowserBroker({
+			endpoint: "ws://browserless:3000/",
+			...paths,
+			log: { info: (message) => void logged.push(message), warn: (message) => void logged.push(message) },
+			connect: () =>
+				new Promise<Browser>((_resolve, reject) => {
+					fail = reject;
+				}),
+		});
+		try {
+			const connecting = broker.browser().then(() => undefined, (error: Error) => error);
+			await broker.close();
+			fail(new Error("WebSocket error: connect ECONNREFUSED"));
+			const refused = await connecting;
+			expect({ name: refused?.name, message: refused?.message }).toEqual({ name: "BrokerError", message: "the browser broker is closed" });
+			expect(logged).toEqual([]);
+		} finally {
+			await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+		}
+	});
 });
 
 describe("web_fetch's browser fallback", () => {
