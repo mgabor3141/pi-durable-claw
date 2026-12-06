@@ -193,7 +193,7 @@ it("rollback refuses to go back to a version that cannot read the database as th
 	writeStore(join(t.root, "durable.db"), 3);
 	const state = readState(t.app);
 	expect(() => rollback(t.config())).toThrow(
-		`version ${one} cannot read the data as it is now: its database (durable.db) is at schema 3, and version ${one} reads schema 2 at most. Nothing was changed: version ${two} keeps running. Going back needs the copy of the data from before the last update, in ${join(t.app, "data-before-update")}, and loses what was written since.`,
+		`version ${one} cannot read the data as it is now: its database (durable.db) is at schema 3, and version ${one} reads schema 2 at most. Version ${two} keeps running, and the data is left as it is. Going back needs the copy of the data from before the last update, in ${join(t.app, "data-before-update")}, and loses what was written since.`,
 	);
 	expect(readState(t.app)).toEqual(state);
 	// A data dir given relative to the launcher's working directory, not the version's.
@@ -207,7 +207,7 @@ it("rollback refuses to go back to a version that cannot read the database as th
 
 	// A version that cannot say which schema it reads is not gone back to either.
 	rmSync(join(t.app, "versions", one, "node_modules"), { recursive: true });
-	expect(() => rollback(t.config())).toThrow(new RegExp(`^cannot tell whether version ${one} can read the data as it is now \\(.*Cannot find package '@earendil-works/pi-durable'.*\\)\\. Nothing was changed`));
+	expect(() => rollback(t.config())).toThrow(new RegExp(`^cannot tell whether version ${one} can read the data as it is now \\(.*Cannot find package '@earendil-works/pi-durable'.*\\)\\. Version ${two} keeps running, and the data is left as it is\\.`));
 	expect(readState(t.app)).toEqual(state);
 
 	t.signals.emit("SIGTERM");

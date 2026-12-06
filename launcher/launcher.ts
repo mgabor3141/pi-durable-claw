@@ -514,7 +514,7 @@ export function rollback(config: LauncherConfig): string {
 	// not put back here: that loses what was written since, which is the owner's to choose.
 	const unreadable = unreadableData(config, state.previous);
 	if (unreadable !== undefined) {
-		throw new LauncherError(`${unreadable}. Nothing was changed: version ${state.current} keeps running. Going back needs the copy of the data from before the last update, in ${backupDir(config.app)}, and loses what was written since.`);
+		throw new LauncherError(`${unreadable}. Version ${state.current} keeps running, and the data is left as it is. Going back needs the copy of the data from before the last update, in ${backupDir(config.app)}, and loses what was written since.`);
 	}
 	// Switched here rather than left waiting for the restart's switch: that one copies the data and has the version
 	// prove itself, and the copy is what someone going back may need, from before the update.
