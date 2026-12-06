@@ -31,12 +31,6 @@ type Stored = {
 	readonly oauth?: Record<string, McpOAuthState>;
 };
 
-/** Whether `text` from `at` to its end is the start of `value`, compared without a copy: most places differ at once. */
-function startOfAt(text: string, at: number, value: string): boolean {
-	for (let index = at; index < text.length; index++) if (text.charCodeAt(index) !== value.charCodeAt(index - at)) return false;
-	return true;
-}
-
 export class SecretStore {
 	readonly #path: string;
 	#secrets: Stored["secrets"] = {};
@@ -172,14 +166,14 @@ export class SecretStore {
 	 * of it), with that value's placeholder. */
 	startAtEnd(text: string, min: number): { length: number; placeholder: string } | undefined {
 		let found: { length: number; placeholder: string } | undefined;
+		const last = text.charCodeAt(text.length - 1);
 		for (const [value, placeholder] of this.#scrubbed()) {
-			// A start of the value can only begin where the text has the value's first character, within its last
-			// `value.length - 1` characters; the earliest such place is the longest start.
-			for (let at = text.indexOf(value[0]!, Math.max(0, text.length - value.length + 1)); at !== -1 && text.length - at >= min && text.length - at > (found?.length ?? 0); at = text.indexOf(value[0]!, at + 1)) {
-				if (startOfAt(text, at, value)) {
-					found = { length: text.length - at, placeholder };
-					break;
-				}
+			// A start of the value begins where the text has its first character, within the text's last
+			// `value.length - 1` characters: none there, none at all; the earliest gives the longest start to try.
+			const first = text.indexOf(value[0]!, Math.max(0, text.length - value.length + 1));
+			if (first === -1) continue;
+			for (let length = text.length - first; length >= min && length > (found?.length ?? 0); length--) {
+				if (value.charCodeAt(length - 1) === last && text.endsWith(value.slice(0, length))) found = { length, placeholder };
 			}
 		}
 		return found;

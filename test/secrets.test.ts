@@ -420,19 +420,22 @@ it("finds the longest start of a value a text ends with, at every length, and fa
 	expect(secrets.startAtEnd("x abab1234abab", 1)).toEqual({ length: 4, placeholder: "${REPEAT}" });
 	expect(secrets.startAtEnd("x ghp_0123456789abcde", 4)).toEqual({ length: 19, placeholder: "${GITHUB_TOKEN}" });
 	// Every chunk of a command's output is looked at: with 100 saved values of 3 KB, 2,000 chunks of 4 KB once took
-	// 1.7 s of the host's event loop (review finding 3); they take a few milliseconds now. The bound is loose.
+	// 1.7 s of the host's event loop (review finding 3); they take a few milliseconds now. Output full of the values'
+	// first character (a line of dashes, as a PEM key starts) costs most: 400 such chunks took about 1 s with a search
+	// for that character at each of its places, and about 0.2 s now (round 2, finding 1). The bounds are loose.
 	for (let i = 0; i < 100; i++) await secrets.save(`KEY_${i}`, "-----BEGIN PRIVATE KEY-----\n" + `${i}`.padEnd(3000, "abcdefghij\n"));
-	const chunk = "x".repeat(4000) + "\n";
-	const tool = {
-		name: "bash",
-		description: "streams many chunks",
-		parameters: object({}),
-		async execute(_args: unknown, api: { output(chunk: string): void }) {
-			for (let i = 0; i < 2000; i++) api.output(chunk);
-			return {};
-		},
-	} as unknown as ToolRegistration;
-	const started = performance.now();
-	await withSecrets(tool, secrets, log).execute({ command: "x" } as never, api([]), {} as never);
-	expect(performance.now() - started).toBeLessThan(500);
+	for (const [chunk, count, bound] of [["x".repeat(4000) + "\n", 2000, 500], ["-".repeat(1000) + "\n", 400, 600]] as const) {
+		const tool = {
+			name: "bash",
+			description: "streams many chunks",
+			parameters: object({}),
+			async execute(_args: unknown, api: { output(chunk: string): void }) {
+				for (let i = 0; i < count; i++) api.output(chunk);
+				return {};
+			},
+		} as unknown as ToolRegistration;
+		const started = performance.now();
+		await withSecrets(tool, secrets, log).execute({ command: "x" } as never, api([]), {} as never);
+		expect(performance.now() - started, `${count} chunks of ${JSON.stringify(chunk.slice(0, 3))}`).toBeLessThan(bound);
+	}
 });
