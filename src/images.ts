@@ -1,26 +1,29 @@
-// The image processor `read` prepares images with (pi-durable's Photon one, on WebAssembly): every image a script reads
+// The image processor `read` prepares images with (pi-durable's pi-images one, on WebAssembly): every image a script reads
 // is decoded, turned upright by its EXIF orientation, converted when providers do not take its format (BMP becomes
 // PNG), and shrunk to the model's image limits (by default 2000x2000 pixels and 4.5 MB of base64), with a note giving
 // the scale for mapping coordinates back. Without one, pi-durable's `read` refuses an image over those limits ("too
 // large to send, and no image processor is configured to shrink it").
 //
-// `/images/node` prepares images in a worker thread, so a large photo does not block the event loop, and the thread
-// exits after 30 s without images, freeing Photon's memory. It loads Photon only at the first image; `imageProcessor`
-// prepares one pixel at start, so a build that cannot load it fails there rather than at the first image.
+// Not pi-durable's Photon one: on a 12-megapixel JPEG, pi-images took 0.14 s and raised the process's peak memory by
+// 35 MiB, Photon 1.2 s and 234 MiB (measured for this change, both in a worker thread as here).
+//
+// `/images/pi-images/node` prepares images in a worker thread, so a large photo does not block the event loop, and the
+// thread exits after 30 s without images, freeing the library's memory. It loads the library only at the first image;
+// `imageProcessor` prepares one pixel at start, so a build that cannot load it fails there rather than at the first image.
 import { defineExtension, hook, ToolTask, type Extension, type ToolExecutionResult } from "@earendil-works/pi-durable";
-import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { DEFAULT_IMAGE_LIMITS, type ImageLimits, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 
 /** A 1x1 PNG. */
 const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
-/** The processor for `read`, checked by preparing one pixel. Throws when Photon cannot be loaded. */
+/** The processor for `read`, checked by preparing one pixel. Throws when pi-images cannot be loaded. */
 export async function imageProcessor(): Promise<ImageProcessor> {
-	const images = await createNodePhotonImages();
+	const images = await createNodePiImages();
 	const check = await images.prepare(PIXEL, "image/png", DEFAULT_IMAGE_LIMITS).catch((error: unknown) => {
-		throw new Error(`the image processor (Photon) cannot be loaded: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+		throw new Error(`the image processor (pi-images) cannot be loaded: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
 	});
-	if (check === undefined) throw new Error("the image processor (Photon) cannot prepare a PNG");
+	if (check === undefined) throw new Error("the image processor (pi-images) cannot prepare a PNG");
 	return images;
 }
 
