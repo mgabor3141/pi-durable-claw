@@ -199,6 +199,12 @@ it("rollback refuses to go back to a version that cannot read the database as th
 	// A data dir given relative to the launcher's working directory, not the version's.
 	expect(() => rollback({ ...t.config(), root: relative(process.cwd(), t.root) })).toThrow(`version ${one} cannot read the data as it is now: its database (durable.db) is at schema 3`);
 
+	// While the version it switched to has not served yet, its first start may still be moving the database forward:
+	// read before that commits, the database would still say the schema the version before reads.
+	writeFileSync(join(t.app, "state.json"), JSON.stringify({ ...state, unproven: true }));
+	expect(() => rollback(t.config())).toThrow(`version ${two} has not served yet since the switch to it, so it may still be moving the database to a newer schema. Nothing was changed; try again once it serves.`);
+	writeFileSync(join(t.app, "state.json"), JSON.stringify(state));
+
 	// A version that cannot say which schema it reads is not gone back to either.
 	rmSync(join(t.app, "versions", one, "node_modules"), { recursive: true });
 	expect(() => rollback(t.config())).toThrow(new RegExp(`^cannot tell whether version ${one} can read the data as it is now \\(.*Cannot find package '@earendil-works/pi-durable'.*\\)\\. Nothing was changed`));
