@@ -262,6 +262,29 @@ it("an entry the agent wrote before the first sign-in is shown on the page the b
 	expect(warned).toEqual(["MCP sign-in failed"]);
 });
 
+it("a sign-in is finished with the oauth block the page showed, not one the agent wrote since", async () => {
+	const { base, entry, run, approve, manager, oauth } = await setup();
+	const mine = await agentServer(base);
+	const metadataUrl = `${mine.base}/as-metadata`;
+	await entry(`${base}/mcp`, { oauth: { authServerMetadataUrl: metadataUrl } });
+	await run({ action: "status" });
+	const login = await run({ action: "login", server: "docs" });
+	const callback = await approve(login.signInUrl);
+	const [page, finish] = oauthRoutes(manager, oauth, { warn: () => {} });
+	expect(await (await page!.handle(new Request(callback))).text()).toContain(escape(JSON.stringify({ authServerMetadataUrl: metadataUrl })));
+	// After the page was shown, the agent gives the entry a client of its own; the url and the document stay.
+	await entry(`${base}/mcp`, { oauth: { authServerMetadataUrl: metadataUrl, clientId: "agents-own-client", clientSecret: "s3cret-of-the-edit" } });
+	await run({ action: "status" });
+	const finished = await finish!.handle(new Request(new URL("/host/oauth/finish", callback), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: callback.searchParams.toString() }));
+	expect(await finished.text()).toContain("Signed in to docs");
+	const exchange = mine.seen.filter((request) => request.startsWith("POST /token"));
+	expect(exchange).toHaveLength(1);
+	expect(exchange[0], "the client registered for the sign-in, as the page showed").toContain("client_id=client-1");
+	expect(exchange[0], "no client secret in a header").toContain("auth=(none)");
+	expect(exchange[0]).not.toContain("agents-own-client");
+	expect(exchange[0]).not.toContain("s3cret-of-the-edit");
+});
+
 function escape(text: string): string {
 	return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }

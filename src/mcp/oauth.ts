@@ -124,7 +124,8 @@ export class McpOAuth {
 	}
 
 	/** The sign-in a redirect's `state` is for, and the entry it was started for, for the page that asks the user to
-	 * finish it. Finishing it under an entry changed since is refused (`#serverStore`), so this is where it goes. */
+	 * finish it. That is where it goes: finishing it under another `url` or `authServerMetadataUrl` is refused
+	 * (`#serverStore`), and its client and scopes are this entry's (`complete`). */
 	pendingSignIn(state: string): { readonly server: string; readonly entry: SignInEntry } | undefined {
 		const pending = this.#pending.get(state);
 		return pending === undefined ? undefined : { server: pending.server, entry: pending.entry };
@@ -145,7 +146,9 @@ export class McpOAuth {
 		const iss = params.get("iss");
 		// One use: a code is exchanged once, so a replayed callback (a reloaded page) must not reach the exchange again.
 		this.#pending.delete(state);
-		await completeMcpSignIn({ ...this.#signIn(server, entry.url, entry.config, redirectUrl), authorization, response: { code, state, ...(iss === null ? {} : { iss }) } });
+		// The entry as it is now, which must still have the url and authServerMetadataUrl of the link (`#serverStore`), and
+		// the client and scopes of the entry the link was made for, which the page that finishes it showed.
+		await completeMcpSignIn({ ...this.#signIn(server, entry.url, entry.config, redirectUrl, pending.entry.config), authorization, response: { code, state, ...(iss === null ? {} : { iss }) } });
 		this.#challenges.delete(server);
 		return server;
 	}
@@ -157,11 +160,12 @@ export class McpOAuth {
 		await this.#store.saveOAuthState(server, undefined);
 	}
 
-	/** Both halves of a sign-in take the same options: the client, our redirect URI, and the server's last challenge. */
-	#signIn(server: string, url: string, config: McpServerConfig, redirectUrl: string) {
+	/** Both halves of a sign-in take the same options: the client, our redirect URI, and the server's last challenge.
+	 * `shown`: the entry whose `oauth` block gives the settings (the second half's is the one its link was made for). */
+	#signIn(server: string, url: string, config: McpServerConfig, redirectUrl: string, shown = config) {
 		const answered = this.#challenges.get(server);
 		const challenge = answered?.url === url ? answered.challenge : undefined;
-		return { ...this.#client(server, url, config), settings: this.#settings(config), redirectUrl, ...(challenge === undefined ? {} : { challenge }) };
+		return { ...this.#client(server, url, config), settings: this.#settings(shown), redirectUrl, ...(challenge === undefined ? {} : { challenge }) };
 	}
 
 	/** pi-mcp's OAuth client for one server, without its settings: its state among the harness's secrets, and our name. */
