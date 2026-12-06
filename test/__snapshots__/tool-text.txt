@@ -904,7 +904,7 @@ Search long-term memory for what is known from earlier conversations: facts abou
 }
 
 ## memory_retain
-Store a correction of a memory, or something worth keeping from a turn that is not remembered automatically (a scheduled task's run, a child thread); other turns need no call. What is said and settled in those other turns is written to long-term memory after each answer without you, so storing it here as well stores it twice: when the user asks you to remember something, it is enough to say it is noted. Use this when a memory you were given or recalled proved wrong or out of date: say what was remembered, what is true now and how you know, and what is recalled later is revised. And use it in a scheduled task's run or a child thread, which write nothing to memory by themselves, for the little that will be needed again. Write plain statements, one per line, each making sense on its own and saying who or what it is about.
+Store a correction of a memory, or something worth keeping from a turn that is not remembered automatically (a scheduled task's run, a child thread); other turns need no call. Other turns are written to memory after each answer, so storing them here stores them twice: when the user asks you to remember something, it is enough to say it is noted. For a correction, say what was remembered, what is true now and how you know. And use it in a scheduled task's run or a child thread, which write nothing to memory by themselves, for the little that will be needed again. Write plain statements, each making sense on its own and saying who or what it is about.
 {
   "type": "object",
   "properties": {
@@ -928,8 +928,7 @@ Ask long-term memory a question that needs reasoning over everything it holds, s
     "query": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 2000,
-      "description": "The question."
+      "maxLength": 2000
     },
     "context": {
       "type": "string",
@@ -943,28 +942,27 @@ Ask long-term memory a question that needs reasoning over everything it holds, s
 }
 
 ## memory_pages_list
-List the memory wiki: its folders and pages, with ids and names. The wiki is yours to keep: each page answers one question, and memory writes it and keeps it current. Look here when a topic comes up, and put it in order when you see a page that doubles another or no longer fits.
+List the memory wiki: its folders and pages, with ids and names. Each page answers one question, and memory writes it and keeps it current. Look here when a topic comes up, and put it in order when you see a page that doubles another or no longer fits.
 {
   "type": "object",
   "properties": {}
 }
 
 ## memory_pages_search
-Search the memory wiki by meaning and keywords. Returns whole pages ranked, with snippets; use it before reading a page.
+Search the memory wiki by meaning and keywords. Use it before reading a page.
 {
   "type": "object",
   "properties": {
     "query": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 2000,
-      "description": "What to search for."
+      "maxLength": 2000
     },
     "limit": {
       "type": "integer",
       "minimum": 1,
       "maximum": 50,
-      "description": "How many pages to return. Default 10."
+      "description": "Default 10."
     }
   },
   "required": [
@@ -989,15 +987,14 @@ Read one memory page as Markdown with frontmatter.
 }
 
 ## memory_pages_create
-Create a memory page that answers one question. Its content is written from memory and rewritten as memory changes, so a page is never edited by hand: you give it a name and the question. Create one on your own, without being asked, when a topic will come up again and deserves more than a recalled line: a project, a person, a standing arrangement, how something is done. One question a page; a wide topic is several pages in a folder.
+Create a memory page that answers one question. Its content is written from memory and rewritten as memory changes, so a page is never edited by hand. Create one on your own when a topic will come up again and deserves more than a recalled line: a project, a person, a standing arrangement, how something is done. A wide topic is several pages in a folder.
 {
   "type": "object",
   "properties": {
     "name": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 200,
-      "description": "The page name."
+      "maxLength": 200
     },
     "sourceQuery": {
       "type": "string",
@@ -1025,8 +1022,7 @@ Create a folder in the memory wiki, optionally under another folder.
     "name": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 200,
-      "description": "The folder name."
+      "maxLength": 200
     },
     "parentId": {
       "type": "string",
@@ -1052,8 +1048,7 @@ Rename or move a page or folder, or change a page's question. Changing the quest
     "name": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 200,
-      "description": "New name."
+      "maxLength": 200
     },
     "parentId": {
       "type": "string",

@@ -664,13 +664,13 @@ export const MEMORY_NAMESPACE_DESCRIPTION =
 export const THREAD_NAMESPACE_DESCRIPTION = "Other agents' threads: start a child or follow up (thread_prompt), wait for, read, search, list and stop threads";
 
 export const MEMORY_PAGES_LIST_DESCRIPTION =
-	"List the memory wiki: its folders and pages, with ids and names. The wiki is yours to keep: each page answers one question, and memory writes it and keeps it current. Look here when a topic comes up, and put it in order when you see a page that doubles another or no longer fits.";
+	"List the memory wiki: its folders and pages, with ids and names. Each page answers one question, and memory writes it and keeps it current. Look here when a topic comes up, and put it in order when you see a page that doubles another or no longer fits.";
 export const MEMORY_PAGES_SEARCH_DESCRIPTION =
-	"Search the memory wiki by meaning and keywords. Returns whole pages ranked, with snippets; use it before reading a page.";
+	"Search the memory wiki by meaning and keywords. Use it before reading a page.";
 export const MEMORY_PAGES_READ_DESCRIPTION =
 	"Read one memory page as Markdown with frontmatter.";
 export const MEMORY_PAGES_CREATE_DESCRIPTION =
-	"Create a memory page that answers one question. Its content is written from memory and rewritten as memory changes, so a page is never edited by hand: you give it a name and the question. Create one on your own, without being asked, when a topic will come up again and deserves more than a recalled line: a project, a person, a standing arrangement, how something is done. One question a page; a wide topic is several pages in a folder.";
+	"Create a memory page that answers one question. Its content is written from memory and rewritten as memory changes, so a page is never edited by hand. Create one on your own when a topic will come up again and deserves more than a recalled line: a project, a person, a standing arrangement, how something is done. A wide topic is several pages in a folder.";
 export const MEMORY_PAGES_CREATE_FOLDER_DESCRIPTION =
 	"Create a folder in the memory wiki, optionally under another folder.";
 export const MEMORY_PAGES_UPDATE_DESCRIPTION =
@@ -686,7 +686,7 @@ export const MEMORY_PAGE_REWRITTEN_NOTE = "Memory rewrites the page for the new 
 export const MEMORY_RECALL_DESCRIPTION =
 	"Search long-term memory for what is known from earlier conversations: facts about the user, their preferences, decisions and past work. Memories arrive automatically with a thread's first message and with the first message after a compaction (<memories>), except in a child thread (one another agent started for a task); other messages do not get them, so search when you need something from earlier. Returns the memories, most relevant first, each with its date.";
 export const MEMORY_RETAIN_DESCRIPTION =
-	"Store a correction of a memory, or something worth keeping from a turn that is not remembered automatically (a scheduled task's run, a child thread); other turns need no call. What is said and settled in those other turns is written to long-term memory after each answer without you, so storing it here as well stores it twice: when the user asks you to remember something, it is enough to say it is noted. Use this when a memory you were given or recalled proved wrong or out of date: say what was remembered, what is true now and how you know, and what is recalled later is revised. And use it in a scheduled task's run or a child thread, which write nothing to memory by themselves, for the little that will be needed again. Write plain statements, one per line, each making sense on its own and saying who or what it is about.";
+	"Store a correction of a memory, or something worth keeping from a turn that is not remembered automatically (a scheduled task's run, a child thread); other turns need no call. Other turns are written to memory after each answer, so storing them here stores them twice: when the user asks you to remember something, it is enough to say it is noted. For a correction, say what was remembered, what is true now and how you know. And use it in a scheduled task's run or a child thread, which write nothing to memory by themselves, for the little that will be needed again. Write plain statements, each making sense on its own and saying who or what it is about.";
 /** Hindsight's `context` for what the agent stores itself. */
 export const MEMORY_RETAIN_CONTEXT =
 	'Statements a personal agent stored on purpose: a correction of something it remembered wrong or out of date, which replaces what was remembered before, or something worth remembering. "The user" is the person the agent works for; "the agent" is the assistant itself.';
@@ -696,18 +696,13 @@ export const MEMORY_REFLECT_DESCRIPTION =
 /** The memory tools' parameters, by tool. */
 export const MEMORY_RECALL_PARAMETERS = { query: "What to look for, in words.", maxTokens: "How much to return, in tokens. Default 2,048." } as const;
 export const MEMORY_RETAIN_PARAMETERS = { content: "The statements to remember, one per line." } as const;
-export const MEMORY_REFLECT_PARAMETERS = { query: "The question.", context: "What the answer is for." } as const;
-export const MEMORY_PAGES_SEARCH_PARAMETERS = { query: "What to search for.", limit: "How many pages to return. Default 10." } as const;
+export const MEMORY_REFLECT_PARAMETERS = { context: "What the answer is for." } as const;
+export const MEMORY_PAGES_SEARCH_PARAMETERS = { limit: "Default 10." } as const;
 export const MEMORY_PAGES_READ_PARAMETERS = { pageId: "The page id from memory_pages_list or memory_pages_search." } as const;
-export const MEMORY_PAGES_CREATE_PARAMETERS = {
-	name: "The page name.",
-	sourceQuery: "The one question the page answers, in words.",
-	parentId: "Folder id to put the page under. Omit for the root.",
-} as const;
-export const MEMORY_PAGES_CREATE_FOLDER_PARAMETERS = { name: "The folder name.", parentId: "Folder id to nest under. Omit for the root." } as const;
+export const MEMORY_PAGES_CREATE_PARAMETERS = { sourceQuery: "The one question the page answers, in words.", parentId: "Folder id to put the page under. Omit for the root." } as const;
+export const MEMORY_PAGES_CREATE_FOLDER_PARAMETERS = { parentId: "Folder id to nest under. Omit for the root." } as const;
 export const MEMORY_PAGES_UPDATE_PARAMETERS = {
 	nodeId: "The page or folder id.",
-	name: "New name.",
 	parentId: "Folder id to move it under.",
 	sourceQuery: "New question for a page; rebuilds it.",
 } as const;

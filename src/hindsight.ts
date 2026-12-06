@@ -529,7 +529,7 @@ export class Hindsight {
 				name: "memory_reflect",
 				description: MEMORY_REFLECT_DESCRIPTION,
 				parameters: object({
-					query: str({ minLength: 1, maxLength: 2_000, description: MEMORY_REFLECT_PARAMETERS.query }),
+					query: str({ minLength: 1, maxLength: 2_000 }),
 					context: opt(str({ maxLength: 2_000, description: MEMORY_REFLECT_PARAMETERS.context })),
 				}),
 				callers: ["tools"],
@@ -553,7 +553,7 @@ export class Hindsight {
 				name: "memory_pages_search",
 				description: MEMORY_PAGES_SEARCH_DESCRIPTION,
 				parameters: object({
-					query: str({ minLength: 1, maxLength: 2_000, description: MEMORY_PAGES_SEARCH_PARAMETERS.query }),
+					query: str({ minLength: 1, maxLength: 2_000 }),
 					limit: opt(int({ minimum: 1, maximum: 50, description: MEMORY_PAGES_SEARCH_PARAMETERS.limit })),
 				}),
 				structuredOutputSchema: object({ results: arr(object({ id: str(), name: str(), sourceQuery: opt(str()), snippet: str() })) }),
@@ -585,7 +585,7 @@ export class Hindsight {
 				name: "memory_pages_create",
 				description: MEMORY_PAGES_CREATE_DESCRIPTION,
 				parameters: object({
-					name: str({ minLength: 1, maxLength: 200, description: MEMORY_PAGES_CREATE_PARAMETERS.name }),
+					name: str({ minLength: 1, maxLength: 200 }),
 					sourceQuery: str({ minLength: 1, maxLength: 2_000, description: MEMORY_PAGES_CREATE_PARAMETERS.sourceQuery }),
 					parentId: opt(str({ minLength: 1, description: MEMORY_PAGES_CREATE_PARAMETERS.parentId })),
 				}),
@@ -604,7 +604,7 @@ export class Hindsight {
 				name: "memory_pages_create_folder",
 				description: MEMORY_PAGES_CREATE_FOLDER_DESCRIPTION,
 				parameters: object({
-					name: str({ minLength: 1, maxLength: 200, description: MEMORY_PAGES_CREATE_FOLDER_PARAMETERS.name }),
+					name: str({ minLength: 1, maxLength: 200 }),
 					parentId: opt(str({ minLength: 1, description: MEMORY_PAGES_CREATE_FOLDER_PARAMETERS.parentId })),
 				}),
 				structuredOutputSchema: SHOWN_NODE,
@@ -622,7 +622,7 @@ export class Hindsight {
 				description: MEMORY_PAGES_UPDATE_DESCRIPTION,
 				parameters: object({
 					nodeId: str({ minLength: 1, description: MEMORY_PAGES_UPDATE_PARAMETERS.nodeId }),
-					name: opt(str({ minLength: 1, maxLength: 200, description: MEMORY_PAGES_UPDATE_PARAMETERS.name })),
+					name: opt(str({ minLength: 1, maxLength: 200 })),
 					parentId: opt(str({ minLength: 1, description: MEMORY_PAGES_UPDATE_PARAMETERS.parentId })),
 					sourceQuery: opt(str({ minLength: 1, maxLength: 2_000, description: MEMORY_PAGES_UPDATE_PARAMETERS.sourceQuery })),
 				}),

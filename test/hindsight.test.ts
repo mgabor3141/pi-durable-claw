@@ -527,8 +527,11 @@ it("the page tools' lines in the system prompt, and that the wiki is the agent's
 		"memory_pages_delete: Delete a page or folder and its whole subtree.",
 	]);
 	const described = (name: string) => pages.find((candidate) => candidate.name === name)!.description;
-	expect(described("memory_pages_create")).toContain("Create one on your own, without being asked, when a topic will come up again");
-	expect(described("memory_pages_list")).toContain("The wiki is yours to keep");
+	expect(described("memory_pages_create")).toContain("Create one on your own when a topic will come up again");
+	// That the wiki is the agent's to keep, without being asked, is the memory heading's line, which every thread sees.
+	expect(MEMORY_NAMESPACE.description).toContain("yours to keep in order");
+	expect(MEMORY_NAMESPACE.description).toContain("without being asked");
+	expect(described("memory_pages_list")).toContain("Look here when a topic comes up");
 	expect(described("memory_pages_delete")).toContain("the memories it was written from stay");
 });
 
