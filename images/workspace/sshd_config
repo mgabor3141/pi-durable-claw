@@ -14,3 +14,8 @@ PermitUserEnvironment yes
 AllowUsers agent
 PrintMotd no
 AcceptEnv LANG LC_*
+# The owner's SSH client may forward its agent (ssh -A, ForwardAgent yes, VS Code's agent forwarding): its socket would
+# belong to agent, the user every command of the model runs as, and the model could sign with the owner's keys. Nothing
+# of claw forwards an agent or X11. This file is included before Debian's sshd_config, and sshd keeps the first value.
+AllowAgentForwarding no
+X11Forwarding no
