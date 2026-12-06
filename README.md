@@ -677,9 +677,11 @@ After the user approves, the browser returns to `<CLAW_PUBLIC_URL>/host/oauth/ca
 sign-in goes (the server's address, the authorization server, and the entry's `url` and `oauth` block as written); its
 Finish button signs in, and the server connects. Nothing is sent with the code before that. If the user's browser
 cannot reach that URL, the page fails to load, but the address bar still holds the code: pasted back to the agent,
-`mcp({ action: "complete", redirectUrl })` finishes the sign-in without that page. A callback works once, and
-a server has one link at a time: a later login, or a restart of the harness, ends an earlier link. When the stored
-sign-in can still be renewed, login renews it and answers `signedIn` with no link.
+`mcp({ action: "complete", redirectUrl })` finishes the sign-in without that page. A sign-in made in the agent's
+browser panel can be finished without you too: the agent reads that tab's address, the code included, and can press
+Finish itself. Open the link in your own browser. A callback works once, and a server has one link at a time: a later
+login, or a restart of the harness, ends an earlier link. When the stored sign-in can still be renewed, login renews
+it and answers `signedIn` with no link.
 
 The flow is pi-mcp's (`createMcpAuthProvider`, `startMcpSignIn`, `completeMcpSignIn`). Discovery follows the MCP
 authorization spec (RFC 9728, then RFC 8414). The client registers dynamically, unless you configure one. Tokens
@@ -695,8 +697,8 @@ document, a sign-in in progress is not finished there, and a server that wants o
 With the entry as it was, the old sign-in is used again, unless a sign-in was started under the changed entry
 meanwhile: that replaces it. This protects a sign-in you have made. It does not vouch for an entry: a sign-in is made
 for the entry as it was when its link was made, which the agent may have written to send the sign-in to an address of
-its own. The page the browser returns to shows that entry before you finish; a sign-in finished with a pasted URL
-does not.
+its own. The page the browser returns to shows that entry before you finish; you do not see that page for a sign-in
+finished with a pasted URL or made in the agent's browser panel.
 
 A sign-in ends when the server no longer accepts its token and nothing renews it: it expired and the server gave no
 refresh token, or you revoked it there. The call that finds out fails with what to do (`it needs a sign-in: call
