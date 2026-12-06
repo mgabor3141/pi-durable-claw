@@ -27,7 +27,7 @@ import { imageProcessor } from "./images.ts";
 import { McpManager } from "./mcp/manager.ts";
 import { workspaceSource } from "./mcp/config.ts";
 import { McpOAuth } from "./mcp/oauth.ts";
-import { SecretStore, withSecrets, withSigningSecret } from "./secrets.ts";
+import { SecretStore, withSecrets, withThreadSecrets } from "./secrets.ts";
 import { connectWorkspace, ensureKeypair, WORKSPACE_HOME, workspaceEnv, workspaceTarget } from "./workspace.ts";
 import { setting, settingList } from "./env.ts";
 import { webConfig } from "./web.ts";
@@ -329,7 +329,7 @@ async function main(): Promise<void> {
 	// before anything resumes. The `thread_*` tools are codemode's `thread` namespace (`threadToolExtensions`).
 	// `schedule_task` takes a webhook's signing secret as `${NAME}`, so the value is not written into the conversation.
 	const threadTools = t3.threadTools({ callers: ["tools"] });
-	for (const extension of threadToolExtensions({ ...threadTools, tools: (threadTools.tools ?? []).map((tool) => (tool.name === "schedule_task" ? withSigningSecret(tool, secrets, log) : tool)) })) toolRegistry?.install(extension);
+	for (const extension of threadToolExtensions({ ...threadTools, tools: withThreadSecrets(threadTools.tools ?? [], secrets, log) })) toolRegistry?.install(extension);
 	// T3's inline HTML for scripts: `html_render` shows a page in the caller's thread, kept in /home/agent/attachments;
 	// `html_preview` (with the preview browser) renders one first.
 	toolRegistry?.install(t3.htmlTools({ callers: ["tools"] }));

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { afterEach, expect, it } from "vitest";
-import { SecretStore, secretsTool, withSecrets, withSecretsKeptOut, withSigningSecret } from "../src/secrets.ts";
+import { SecretStore, secretsTool, withSecrets, withSecretsKeptOut, withSigningSecret, withThreadSecrets } from "../src/secrets.ts";
 import { structuredOf } from "./structured.ts";
 import { object } from "../src/schema.ts";
 
@@ -119,4 +119,45 @@ it("schedule_task gets a webhook's signing secret by name, and a prompt that nam
 	// No signature, or no secret named: the call goes through as it is.
 	await wrapped.execute({ prompt: "p", schedule: { type: "interval", everyMs: 60_000 } } as never, api([]), {} as never);
 	expect(tool.seen[1]).toEqual({ prompt: "p", schedule: { type: "interval", everyMs: 60_000 } });
+});
+
+it("t3_queue and t3_pending_request give a saved secret's value back as its name, in their text, object and refusals; their arguments go through as written", async () => {
+	const { secrets } = await store();
+	const pem = "-----BEGIN KEY-----\nMIIEabc\"def\\ghi\n-----END KEY-----";
+	await secrets.save("PEM", pem);
+	// What waits in a thread as a person or another agent wrote it, in the bridge's shapes: a queued message, a question card.
+	const answers: Record<string, (args: { action: string }) => unknown> = {
+		t3_queue: (args) => (args.action === "read" ? { queuedRunId: "run-1", text: `deploy with ghp_0123456789abcdef and ${pem}`, truncated: false } : { error: "invalid_request: Run ghp_0123456789abcdef is not the running turn of thread t-1." }),
+		t3_pending_request: () => ({ requestId: "req-1", questions: [{ id: "q1", header: "Token", question: "Is ghp_0123456789abcdef still valid?", options: [] }] }),
+		schedule_task: () => ({ taskId: "task-1" }),
+	};
+	const seen: unknown[] = [];
+	const tools = Object.entries(answers).map(([name, answer]) => ({
+		name,
+		description: "answers as the bridge does",
+		parameters: object({}),
+		async execute(args: { action: string }) {
+			seen.push(args);
+			const value = answer(args);
+			const isError = (value as { error?: string }).error !== undefined;
+			return { output: [{ type: "text", text: JSON.stringify(value) }], ...(isError ? { isError } : { structuredOutput: value }) };
+		},
+	})) as unknown as ToolRegistration[];
+	const [queue, pending, schedule] = withThreadSecrets(tools, secrets, log);
+	type Result = { output: { text: string }[]; structuredOutput?: unknown };
+	const run = async (tool: ToolRegistration, args: unknown) => (await tool.execute(args as never, api([]), {} as never)) as Result;
+	const read = await run(queue!, { action: "read", queuedRunId: "run-1" });
+	expect(read.structuredOutput).toEqual({ queuedRunId: "run-1", text: "deploy with ${GITHUB_TOKEN} and ${PEM}", truncated: false });
+	expect(read.output[0]!.text).toBe(JSON.stringify(read.structuredOutput));
+	const refused = await run(queue!, { action: "promote_to_steer", queuedRunId: "run-1", targetRunId: "ghp_0123456789abcdef" });
+	expect(refused.output[0]!.text).toBe(JSON.stringify({ error: "invalid_request: Run ${GITHUB_TOKEN} is not the running turn of thread t-1." }));
+	const question = await run(pending!, { action: "read", threadId: "t-1", requestId: "req-1" });
+	expect(question.structuredOutput).toEqual({ requestId: "req-1", questions: [{ id: "q1", header: "Token", question: "Is ${GITHUB_TOKEN} still valid?", options: [] }] });
+	expect(question.output[0]!.text).toBe(JSON.stringify(question.structuredOutput));
+	// An answer, an edit of a queued message: the agent's own words, sent as written.
+	await run(pending!, { action: "respond", requestId: "req-1", answers: { q1: "Yes: ghp_0123456789abcdef, or ${GITHUB_TOKEN}" } });
+	expect(seen[3]).toEqual({ action: "respond", requestId: "req-1", answers: { q1: "Yes: ghp_0123456789abcdef, or ${GITHUB_TOKEN}" } });
+	// schedule_task still takes a webhook's signing secret by name.
+	await run(schedule!, { prompt: "p", schedule: { type: "webhook", signature: { secret: "${PIN}" } } });
+	expect(seen[4]).toEqual({ prompt: "p", schedule: { type: "webhook", signature: { secret: "1234" } } });
 });

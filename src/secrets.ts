@@ -241,6 +241,19 @@ export function withSecrets(tool: ToolRegistration, store: SecretStore, log: Log
 }
 
 /**
+ * `result` with a saved secret's value as its placeholder. A text that is the JSON of the result's object, as the
+ * bridge's tools write it (`JSON.stringify`), is written again from the scrubbed object: in the JSON a value with a
+ * newline, a quote or a backslash is escaped, and the scrub would not find it there.
+ */
+function scrubbedResult(result: ToolExecutionResult<JsonValue>, store: SecretStore): ToolExecutionResult<JsonValue> {
+	const scrubbed = mapStrings(result, (text) => store.scrub(text));
+	if (result.structuredOutput === undefined || result.output === undefined) return scrubbed;
+	const json = JSON.stringify(result.structuredOutput);
+	const text = JSON.stringify(scrubbed.structuredOutput);
+	return { ...scrubbed, output: result.output.map((block, index) => (block.type === "text" && block.text === json ? { ...block, text } : scrubbed.output![index]!)) };
+}
+
+/**
  * `tool` for what is kept and read back as text (long-term memory): a secret's name in its arguments stays a name, as
  * in a scheduled task's prompt (`withSigningSecret`). Resolved there, the value would be stored, and come back in every
  * context it is recalled to. A value that is written out all the same is scrubbed to its placeholder on the way in,
@@ -259,6 +272,33 @@ export function withSecretsKeptOut(tool: ToolRegistration, store: SecretStore): 
 			}
 		},
 	} as ToolRegistration;
+}
+
+/** The thread tools whose results hold what waits in a thread as it was written: a queued message (`t3_queue`), a
+ * question card (`t3_pending_request`). Their arguments go through as written: an edit or an answer is the agent's to
+ * word, and a value in it is what the agent meant to send. */
+const THREAD_PENDING: ReadonlySet<string> = new Set(["t3_queue", "t3_pending_request"]);
+
+/** `tool` with a saved secret's value in what it returns (and in its error) as the secret's placeholder. */
+function withResultsScrubbed(tool: ToolRegistration, store: SecretStore): ToolRegistration {
+	return {
+		...tool,
+		async execute(args, api, context) {
+			try {
+				return scrubbedResult((await tool.execute(args, api, context)) as ToolExecutionResult<JsonValue>, store);
+			} catch (error) {
+				if (error instanceof Error) error.message = store.scrub(error.message);
+				throw error;
+			}
+		},
+	} as ToolRegistration;
+}
+
+/** The bridge's thread tools with the harness's secrets: `schedule_task` takes a webhook's signing secret by name
+ * (`withSigningSecret`), and what waits in a thread comes back with a saved secret's value as its placeholder
+ * (`withResultsScrubbed`). */
+export function withThreadSecrets(tools: readonly ToolRegistration[], store: SecretStore, log: Logger): ToolRegistration[] {
+	return tools.map((tool) => (tool.name === "schedule_task" ? withSigningSecret(tool, store, log) : THREAD_PENDING.has(tool.name) ? withResultsScrubbed(tool, store) : tool));
 }
 
 /** What `secrets` answers, by action, as its text and as the value a script gets. */
