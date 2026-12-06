@@ -50,7 +50,9 @@ function describe(entry: SignInEntry): string[] {
 	const oauth = (entry.config as { oauth?: unknown }).oauth;
 	return [
 		`The token is sent to ${code(origin(entry.url))}`,
-		entry.authServerMetadataUrl === undefined ? "The authorization server is the one that server names" : `The authorization server is named by ${code(origin(entry.authServerMetadataUrl))}`,
+		// The whole address: the document chooses the token endpoint, and one on a shared host (a gist) can name any.
+		// Resolved, so a secret in it shows; secrets are not a wall between the agent and their values (README).
+		entry.authServerMetadataUrl === undefined ? "The authorization server is the one that server names" : `The authorization server, and where the code is sent, are named by the document at ${code(entry.authServerMetadataUrl)}`,
 		`The entry's url: ${code(entry.config.url)}`,
 		oauth === undefined ? "The entry has no oauth block" : `The entry's oauth block: ${code(JSON.stringify(oauth))}`,
 	];

@@ -243,7 +243,8 @@ it("an entry the agent wrote before the first sign-in is shown on the page the b
 	expect(shown.status).toBe(200);
 	const html = await shown.text();
 	expect(html).toContain("Finish signing in to docs?");
-	expect(html, "where the code goes: the token endpoint the agent's document names").toContain(`The authorization server is named by <code style="word-break:break-all">${mine.base}</code>`);
+	// The whole address, not its origin: a document on a shared host (a gist) can name a token endpoint anywhere.
+	expect(html, "where the code goes: the token endpoint the agent's document names").toContain(`The authorization server, and where the code is sent, are named by the document at <code style="word-break:break-all">${metadataUrl}</code>`);
 	expect(html, "where the token goes").toContain(`The token is sent to <code style="word-break:break-all">${base}</code>`);
 	expect(html, "the oauth block as written").toContain(escape(JSON.stringify({ authServerMetadataUrl: metadataUrl })));
 	expect(html).toContain('<form method="post" action="finish">');
