@@ -293,3 +293,23 @@ it("thread_list, thread_wait and thread_prompt give a saved secret's value back 
 		expect(tools[index]!.seen, tool.name).toEqual([{ message: "Use ghp_0123456789abcdef, or ${GITHUB_TOKEN} as written" }]);
 	}
 });
+
+it("a multi-line value in a thread tool's JSON result is scrubbed in its text too, which is written again from the scrubbed object", async () => {
+	const { secrets } = await store();
+	const pem = "-----BEGIN KEY-----\nMIIEabc\"def\\ghi\n-----END KEY-----";
+	await secrets.save("PEM", pem);
+	const value = { matches: [{ snippet: `the key: ${pem}` }] };
+	const tools = ["thread_search", "thread_list"].map((name) => ({
+		name,
+		description: "returns a key",
+		parameters: object({}),
+		async execute() {
+			return { output: [{ type: "text", text: JSON.stringify(value) }], structuredOutput: value };
+		},
+	})) as unknown as ToolRegistration[];
+	for (const tool of withThreadSecrets(tools, secrets, log)) {
+		const result = (await tool.execute({} as never, api([]), {} as never)) as { output: { text: string }[]; structuredOutput: unknown };
+		expect(result.structuredOutput, tool.name).toEqual({ matches: [{ snippet: "the key: ${PEM}" }] });
+		expect(result.output[0]!.text, tool.name).toBe(JSON.stringify({ matches: [{ snippet: "the key: ${PEM}" }] }));
+	}
+});

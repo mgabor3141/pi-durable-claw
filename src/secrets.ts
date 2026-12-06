@@ -312,8 +312,7 @@ export function withSecretsKeptOut(tool: ToolRegistration, store: SecretStore): 
 		...tool,
 		async execute(args, api, context) {
 			try {
-				const result = (await tool.execute(mapStrings(args, (text) => store.scrub(text)) as never, api, context)) as ToolExecutionResult<JsonValue>;
-				return mapStrings(result, (text) => store.scrub(text));
+				return scrubbedResult((await tool.execute(mapStrings(args, (text) => store.scrub(text)) as never, api, context)) as ToolExecutionResult<JsonValue>, store);
 			} catch (error) {
 				if (error instanceof Error) error.message = store.scrub(error.message);
 				throw error;
