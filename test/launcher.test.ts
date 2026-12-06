@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
 import { archiveCommit, check, describe, install, type LauncherConfig, nodeIsEnough, readState, rollback, stage, supervise, update } from "../launcher/launcher.ts";
 
@@ -30,6 +31,16 @@ const server = createServer((request, response) => response.writeHead(200).end("
 process.on("SIGTERM", () => server.close(() => process.exit(0)));
 `;
 
+/** A harness database as pi-durable leaves it, at schema `version` (chord's `durable_schema` table); its bytes. */
+function writeStore(file: string, version: number): Buffer {
+	rmSync(file, { force: true });
+	const database = new DatabaseSync(file);
+	database.exec("CREATE TABLE durable_schema (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), version INTEGER NOT NULL CHECK (version >= 0)) STRICT");
+	database.prepare("INSERT INTO durable_schema (singleton, version) VALUES (1, ?)").run(version);
+	database.close();
+	return readFileSync(file);
+}
+
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
 
 async function setup() {
@@ -42,10 +53,17 @@ async function setup() {
 	mkdirSync(root);
 	git(repo, "init", "-q", "-b", "main");
 	/** Commit a version of the harness to `branch` and return its commit. */
-	const publish = (name: string, behaviour: "serves" | "breaks", options: { branch?: string; node?: string } = {}) => {
+	// Its pi-durable is only what the launcher asks of it: the database schema it reads (pi 1.7.0's 2 by default).
+	const publish = (name: string, behaviour: "serves" | "breaks", options: { branch?: string; node?: string; schema?: number } = {}) => {
 		git(repo, "checkout", "-q", "-B", options.branch ?? "main");
 		writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "harness", type: "module", main: "host.mjs", ...(options.node === undefined ? {} : { engines: { node: options.node } }) }));
 		writeFileSync(join(repo, "host.mjs"), HOST(name, behaviour));
+		const durable = join(repo, "node_modules", "@earendil-works", "pi-durable");
+		mkdirSync(durable, { recursive: true });
+		writeFileSync(join(durable, "package.json"), JSON.stringify({ name: "@earendil-works/pi-durable", type: "module", exports: { "./storage/sqlite": "./sqlite.js" } }));
+		writeFileSync(join(durable, "sqlite.js"), `export const CURRENT_SQLITE_SCHEMA_VERSION = ${options.schema ?? 2};\n`);
+		// Forced: a global gitignore may name node_modules.
+		git(repo, "add", "-f", durable);
 		git(repo, "add", "-A");
 		git(repo, "commit", "-q", "-m", name);
 		return git(repo, "rev-parse", "HEAD");
@@ -139,7 +157,7 @@ it("the first start installs the newest version and runs it; an update restarts 
 
 	// Back to the one before, by hand. The copy from before the update stays as it was: it is for a version that cannot
 	// read what the newer one wrote, which is when someone goes back.
-	writeFileSync(join(t.root, "durable.db"), "conversations, as two wrote them");
+	const twoWrote = writeStore(join(t.root, "durable.db"), 2);
 	expect(rollback(t.config())).toContain(`version ${id}`);
 	t.signals.emit("SIGHUP");
 	await t.until("the first version to start again", () => t.starts().length === 3);
@@ -152,12 +170,40 @@ it("the first start installs the newest version and runs it; an update restarts 
 	t.signals.emit("SIGHUP");
 	await t.until("the second version to start again", () => t.starts().length === 4);
 	expect(readState(t.app)).toMatchObject({ current: two.slice(0, 12), previous: id });
-	expect(readFileSync(join(t.app, "data-before-update", "durable.db"), "utf8")).toBe("conversations, as two wrote them");
+	expect(readFileSync(join(t.app, "data-before-update", "durable.db"))).toEqual(twoWrote);
 	await t.until("the second version to serve again", () => !readState(t.app).unproven);
 
 	t.signals.emit("SIGTERM");
 	expect(await running).toBe(0);
 	expect(await t.serving()).toBe(false);
+});
+
+it("rollback refuses to go back to a version that cannot read the database as the newer one left it", { timeout: 60_000 }, async () => {
+	const t = await setup();
+	const one = t.publish("one", "serves", { schema: 2 }).slice(0, 12);
+	writeStore(join(t.root, "durable.db"), 2);
+	const running = supervise(t.config());
+	await t.until("the first version to start", () => t.starts().length === 1);
+	const two = t.publish("two", "serves", { schema: 3 }).slice(0, 12);
+	await update(t.config(), undefined);
+	t.signals.emit("SIGHUP");
+	await t.until("the second version to serve", () => readState(t.app).current === two && !readState(t.app).unproven);
+
+	// What pi 1.8.0 does at its first start: the database moves to schema 3, which pi 1.7.0 refuses to open.
+	writeStore(join(t.root, "durable.db"), 3);
+	const state = readState(t.app);
+	expect(() => rollback(t.config())).toThrow(
+		`version ${one} cannot read the data as it is now: its database (durable.db) is at schema 3, and version ${one} reads schema 2 at most. Nothing was changed: version ${two} keeps running. Going back needs the copy of the data from before the last update, in ${join(t.app, "data-before-update")}, and loses what was written since.`,
+	);
+	expect(readState(t.app)).toEqual(state);
+
+	// A version that cannot say which schema it reads is not gone back to either.
+	rmSync(join(t.app, "versions", one, "node_modules"), { recursive: true });
+	expect(() => rollback(t.config())).toThrow(new RegExp(`^cannot tell whether version ${one} can read the data as it is now \\(.*Cannot find package '@earendil-works/pi-durable'.*\\)\\. Nothing was changed`));
+	expect(readState(t.app)).toEqual(state);
+
+	t.signals.emit("SIGTERM");
+	expect(await running).toBe(0);
 });
 
 it("a version that exits before it serves is undone: the one before runs again, on the data as it was", { timeout: 60_000 }, async () => {

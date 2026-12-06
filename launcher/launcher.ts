@@ -468,10 +468,50 @@ function launcherCommand(config: LauncherConfig): string[] {
 	return [process.execPath, import.meta.filename, "--app", config.app, "--root", config.root, "--listen", config.listen, ...(config.pubkeyDir === undefined ? [] : ["--pubkey-dir", config.pubkeyDir]), "--"];
 }
 
+/**
+ * Why the installed version `id` cannot open the harness's database as it is now, or `undefined` when it can (or there
+ * is none yet). pi-durable migrates `durable.db` forward when it opens it (pi 1.8.0 to schema 3), and an older one
+ * refuses a newer schema ("SQLite schema version 3 is newer than supported version 2"), so the harness would exit at
+ * start. The version's own pi-durable says which schema it reads, and chord's `durable_schema` table which one the
+ * store is at. Asked in a child process in the version's directory: the launcher itself loads nothing of a version's,
+ * and Node's SQLite warns that it is experimental.
+ */
+function unreadableData(config: LauncherConfig, id: string): string | undefined {
+	const store = join(config.root, "durable.db");
+	if (!existsSync(store)) return undefined;
+	const script = `
+		import { CURRENT_SQLITE_SCHEMA_VERSION } from "@earendil-works/pi-durable/storage/sqlite";
+		import { DatabaseSync } from "node:sqlite";
+		const database = new DatabaseSync(process.argv[1], { readOnly: true });
+		const row = database.prepare("SELECT version FROM durable_schema WHERE singleton = 1").get();
+		database.close();
+		console.log(JSON.stringify({ reads: CURRENT_SQLITE_SCHEMA_VERSION, store: row?.version }));
+	`;
+	const asked = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "--input-type=module", "-e", script, store], { cwd: versionDir(config.app, id), encoding: "utf8", timeout: 30_000 });
+	let answer: { reads?: unknown; store?: unknown } | undefined;
+	try {
+		answer = asked.status === 0 ? (JSON.parse(asked.stdout) as typeof answer) : undefined;
+	} catch {
+		// Said below, with what the child wrote.
+	}
+	if (answer === undefined || typeof answer.reads !== "number" || typeof answer.store !== "number") {
+		const said = (asked.error?.message ?? asked.stderr.trim().split("\n").find((line) => /Error/.test(line)) ?? asked.stdout.trim()) || `exit ${asked.status ?? asked.signal}`;
+		return `cannot tell whether version ${id} can read the data as it is now (${said})`;
+	}
+	if (answer.store > answer.reads) return `version ${id} cannot read the data as it is now: its database (durable.db) is at schema ${answer.store}, and version ${id} reads schema ${answer.reads} at most`;
+	return undefined;
+}
+
 export function rollback(config: LauncherConfig): string {
 	const state = readState(config.app);
 	if (specOf(config.pin) !== "latest") throw new LauncherError(`CLAW_VERSION is ${specOf(config.pin)}, and the harness returns to it at every start: change it in .env instead`);
 	if (state.previous === null || versionInfo(config.app, state.previous) === undefined) throw new LauncherError("there is no version before this one to go back to");
+	// Going back without the data from before the update would leave a harness that does not start, and the copy is
+	// not put back here: that loses what was written since, which is the owner's to choose.
+	const unreadable = unreadableData(config, state.previous);
+	if (unreadable !== undefined) {
+		throw new LauncherError(`${unreadable}. Nothing was changed: version ${state.current} keeps running. Going back needs the copy of the data from before the last update, in ${backupDir(config.app)}, and loses what was written since.`);
+	}
 	// Switched here rather than left waiting for the restart's switch: that one copies the data and has the version
 	// prove itself, and the copy is what someone going back may need, from before the update.
 	writeState(config.app, { ...state, current: state.previous, previous: state.current, pending: null, unproven: false });
