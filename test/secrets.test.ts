@@ -407,3 +407,32 @@ it("a thread tool's refusal, JSON text only, is scrubbed of a multi-line value t
 	const result = (await withThreadSecrets([tool], secrets, log)[0]!.execute({} as never, api([]), {} as never)) as { output: { text: string }[] };
 	expect(result.output[0]!.text).toBe(JSON.stringify({ error: "invalid_request: Unknown queued run ${PEM}" }));
 });
+
+it("finds the longest start of a value a text ends with, at every length, and fast with many long values", async () => {
+	const { secrets } = await store();
+	await secrets.save("REPEAT", "abab1234abab");
+	expect(secrets.startAtEnd("", 1)).toBeUndefined();
+	expect(secrets.startAtEnd("a", 1)).toEqual({ length: 1, placeholder: "${REPEAT}" });
+	expect(secrets.startAtEnd("x g", 1)).toEqual({ length: 1, placeholder: "${GITHUB_TOKEN}" });
+	expect(secrets.startAtEnd("zab", 1)).toEqual({ length: 2, placeholder: "${REPEAT}" });
+	expect(secrets.startAtEnd("zab", 4)).toBeUndefined();
+	expect(secrets.startAtEnd("x abab1234aba", 1)).toEqual({ length: 11, placeholder: "${REPEAT}" });
+	expect(secrets.startAtEnd("x abab1234abab", 1)).toEqual({ length: 4, placeholder: "${REPEAT}" });
+	expect(secrets.startAtEnd("x ghp_0123456789abcde", 4)).toEqual({ length: 19, placeholder: "${GITHUB_TOKEN}" });
+	// Every chunk of a command's output is looked at: with 100 saved values of 3 KB, 2,000 chunks of 4 KB once took
+	// 1.7 s of the host's event loop (review finding 3); they take a few milliseconds now. The bound is loose.
+	for (let i = 0; i < 100; i++) await secrets.save(`KEY_${i}`, "-----BEGIN PRIVATE KEY-----\n" + `${i}`.padEnd(3000, "abcdefghij\n"));
+	const chunk = "x".repeat(4000) + "\n";
+	const tool = {
+		name: "bash",
+		description: "streams many chunks",
+		parameters: object({}),
+		async execute(_args: unknown, api: { output(chunk: string): void }) {
+			for (let i = 0; i < 2000; i++) api.output(chunk);
+			return {};
+		},
+	} as unknown as ToolRegistration;
+	const started = performance.now();
+	await withSecrets(tool, secrets, log).execute({ command: "x" } as never, api([]), {} as never);
+	expect(performance.now() - started).toBeLessThan(500);
+});
