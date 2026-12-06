@@ -161,3 +161,37 @@ it("t3_queue and t3_pending_request give a saved secret's value back as its name
 	await run(schedule!, { prompt: "p", schedule: { type: "webhook", signature: { secret: "${PIN}" } } });
 	expect(seen[4]).toEqual({ prompt: "p", schedule: { type: "webhook", signature: { secret: "1234" } } });
 });
+
+it("t3_queue's queued message cut short inside a saved secret's value gives the start of it back as its name too", async () => {
+	const { secrets } = await store();
+	// The bridge cuts a queued message to 1,000 characters in a list and 16,000 in a read (T3's queue entry), marked
+	// `truncated`: the cut may fall inside a value. A start of three characters is too short to tell from other text.
+	const long = "x".repeat(990);
+	const items = [
+		{ queuedRunId: "run-1", text: `${long}ghp_012345`, truncated: true },
+		{ queuedRunId: "run-2", text: `${long}ghp`, truncated: true },
+		{ queuedRunId: "run-3", text: "the prefix is ghp_0123", truncated: false },
+		{ queuedRunId: "run-4", text: `${long} ghp_0123456789abcdef ghp_01`, truncated: true },
+	];
+	const queue = {
+		name: "t3_queue",
+		description: "answers as the bridge does",
+		parameters: object({}),
+		async execute() {
+			const value = { items, nextCursor: null };
+			return { output: [{ type: "text", text: JSON.stringify(value) }], structuredOutput: value };
+		},
+	} as unknown as ToolRegistration;
+	const result = (await withThreadSecrets([queue], secrets, log)[0]!.execute({ action: "list" } as never, api([]), {} as never)) as { output: { text: string }[]; structuredOutput: unknown };
+	const scrubbed = {
+		items: [
+			{ queuedRunId: "run-1", text: `${long}\${GITHUB_TOKEN}`, truncated: true },
+			{ queuedRunId: "run-2", text: `${long}ghp`, truncated: true },
+			{ queuedRunId: "run-3", text: "the prefix is ghp_0123", truncated: false },
+			{ queuedRunId: "run-4", text: `${long} \${GITHUB_TOKEN} \${GITHUB_TOKEN}`, truncated: true },
+		],
+		nextCursor: null,
+	};
+	expect(result.structuredOutput).toEqual(scrubbed);
+	expect(result.output[0]!.text).toBe(JSON.stringify(scrubbed));
+});

@@ -19,6 +19,9 @@ import { literal, object } from "./schema.ts";
 export const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
 /** Shorter values are not scrubbed: they would match unrelated output. */
 const MIN_SCRUB_LENGTH = 8;
+/** The shortest start of a value scrubbed where a text was cut short: a shorter one would match the end of unrelated
+ * text, and shows little of a value of MIN_SCRUB_LENGTH or more. */
+const MIN_CUT_PREFIX = 4;
 const PLACEHOLDER = /\$\{([A-Z][A-Z0-9_]{0,127})(?::-([^}]*))?\}/g;
 
 type Logger = { info(message: string, fields?: Record<string, unknown>): void; warn(message: string, fields?: Record<string, unknown>): void };
@@ -130,6 +133,28 @@ export class SecretStore {
 	/** `text` with every secret value in it replaced by its placeholder, and every OAuth token or client secret by a
 	 * marker naming its server. */
 	scrub(text: string): string {
+		let result = text;
+		for (const [value, placeholder] of this.#scrubbed()) {
+			if (result.includes(value)) result = result.split(value).join(placeholder);
+		}
+		return result;
+	}
+
+	/** `text` that was cut short at its end, scrubbed (`scrub`), and with the start of a value it ends with as that
+	 * value's placeholder too: the cut may fall inside a value. */
+	scrubCut(text: string): string {
+		const scrubbed = this.scrub(text);
+		let cut: { length: number; placeholder: string } | undefined;
+		for (const [value, placeholder] of this.#scrubbed()) {
+			for (let length = Math.min(value.length - 1, scrubbed.length); length >= MIN_CUT_PREFIX && length > (cut?.length ?? 0); length--) {
+				if (scrubbed.endsWith(value.slice(0, length))) cut = { length, placeholder };
+			}
+		}
+		return cut === undefined ? scrubbed : scrubbed.slice(0, -cut.length) + cut.placeholder;
+	}
+
+	/** Each value `scrub` replaces, with what replaces it, the longest first. */
+	#scrubbed(): [string, string][] {
 		const values: [string, string][] = Object.entries(this.#secrets).map(([name, entry]) => [entry.value, "${" + name + "}"]);
 		for (const [server, state] of Object.entries(this.#oauth)) {
 			const marker = `[${server} OAuth credential]`;
@@ -137,11 +162,7 @@ export class SecretStore {
 				if (value !== undefined) values.push([value, marker]);
 			}
 		}
-		let result = text;
-		for (const [value, placeholder] of values.filter(([value]) => value.length >= MIN_SCRUB_LENGTH).sort(([a], [b]) => b.length - a.length)) {
-			if (result.includes(value)) result = result.split(value).join(placeholder);
-		}
-		return result;
+		return values.filter(([value]) => value.length >= MIN_SCRUB_LENGTH).sort(([a], [b]) => b.length - a.length);
 	}
 
 	#write(notify = true): void {
@@ -285,13 +306,28 @@ function withResultsScrubbed(tool: ToolRegistration, store: SecretStore): ToolRe
 		...tool,
 		async execute(args, api, context) {
 			try {
-				return scrubbedResult((await tool.execute(args, api, context)) as ToolExecutionResult<JsonValue>, store);
+				return scrubbedResult(cutEndsScrubbed((await tool.execute(args, api, context)) as ToolExecutionResult<JsonValue>, store), store);
 			} catch (error) {
 				if (error instanceof Error) error.message = store.scrub(error.message);
 				throw error;
 			}
 		},
 	} as ToolRegistration;
+}
+
+/** `result` with each text the bridge cut short (`{ text, truncated: true }`, as `t3_queue` gives a queued message)
+ * scrubbed as one (`SecretStore.scrubCut`), in its object and in a text that is the object's JSON. */
+function cutEndsScrubbed(result: ToolExecutionResult<JsonValue>, store: SecretStore): ToolExecutionResult<JsonValue> {
+	const cut = (value: JsonValue): JsonValue => {
+		if (Array.isArray(value)) return value.map(cut);
+		if (value === null || typeof value !== "object") return value;
+		const object = Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cut(item!)]));
+		return object.truncated === true && typeof object.text === "string" ? { ...object, text: store.scrubCut(object.text) } : object;
+	};
+	if (result.structuredOutput === undefined) return result;
+	const json = JSON.stringify(result.structuredOutput);
+	const structuredOutput = cut(result.structuredOutput);
+	return { ...result, structuredOutput, ...(result.output === undefined ? {} : { output: result.output.map((block) => (block.type === "text" && block.text === json ? { ...block, text: JSON.stringify(structuredOutput) } : block)) }) };
 }
 
 /** The bridge's thread tools with the harness's secrets: `schedule_task` takes a webhook's signing secret by name
