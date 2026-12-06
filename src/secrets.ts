@@ -148,6 +148,20 @@ export class SecretStore {
 		return cut === undefined ? scrubbed : scrubbed.slice(0, -cut.length) + cut.placeholder;
 	}
 
+	/** `text` scrubbed (`scrub`), and with the start of a value that ends right before a "…" as that value's placeholder
+	 * too: the bridge marks where it cut a text short with "…" (a report's message, an answer, a title, a snippet), and
+	 * the cut may fall inside a value. */
+	scrubMarkedCuts(text: string): string {
+		let result = this.scrub(text);
+		for (let index = result.indexOf("…"); index !== -1; index = result.indexOf("…", index + 1)) {
+			const cut = this.startAtEnd(result.slice(0, index), MIN_CUT_PREFIX);
+			if (cut === undefined) continue;
+			result = result.slice(0, index - cut.length) + cut.placeholder + result.slice(index);
+			index += cut.placeholder.length - cut.length;
+		}
+		return result;
+	}
+
 	/** The longest end of `text`, of `min` characters or more, that is the start of a value `scrub` replaces (and not all
 	 * of it), with that value's placeholder. */
 	startAtEnd(text: string, min: number): { length: number; placeholder: string } | undefined {
@@ -289,12 +303,13 @@ export function withSecrets(tool: ToolRegistration, store: SecretStore, log: Log
 }
 
 /**
- * `result` with a saved secret's value as its placeholder. A text that is the JSON of the result's object, as the
+ * `result` with a saved secret's value as its placeholder, and the start of one cut short with "…" too
+ * (`scrubMarkedCuts`). A text that is the JSON of the result's object, as the
  * bridge's tools write it (`JSON.stringify`), is written again from the scrubbed object: in the JSON a value with a
  * newline, a quote or a backslash is escaped, and the scrub would not find it there.
  */
 function scrubbedResult(result: ToolExecutionResult<JsonValue>, store: SecretStore): ToolExecutionResult<JsonValue> {
-	const scrubbed = mapStrings(result, (text) => store.scrub(text));
+	const scrubbed = mapStrings(result, (text) => store.scrubMarkedCuts(text));
 	if (result.structuredOutput === undefined || result.output === undefined) return scrubbed;
 	const json = JSON.stringify(result.structuredOutput);
 	const text = JSON.stringify(scrubbed.structuredOutput);

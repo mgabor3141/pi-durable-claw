@@ -342,3 +342,28 @@ it("thread_list's last message cut at 200 characters inside a saved secret's val
 	expect(result.structuredOutput).toEqual(scrubbed);
 	expect(result.output[0]!.text).toBe(JSON.stringify(scrubbed));
 });
+
+it("a text the bridge cut with \"…\" inside a saved secret's value gives the start of it back as its name, in reports and in what reading tools return", async () => {
+	const { secrets } = await store();
+	// The bridge cuts a report's message, an answer, a title or a snippet with "…", and a report goes on after it.
+	const results: Record<string, unknown> = {
+		thread_wait: { verdict: "completed", reports: [{ threadId: "t", truncated: true, report: "[AGENT, truncated]: the token is ghp_0123456789…\n[The answer was cut; read it whole with thread_read]" }] },
+		thread_search: { matches: [{ snippet: "…my token is ghp_01…, and ghp… is not one" }] },
+	};
+	const tools = Object.entries(results).map(([name, value]) => ({
+		name,
+		description: "answers as the bridge does",
+		parameters: object({}),
+		async execute() {
+			return { output: [{ type: "text", text: JSON.stringify(value) }], structuredOutput: value };
+		},
+	})) as unknown as ToolRegistration[];
+	const [wait, search] = withThreadSecrets(tools, secrets, log);
+	const run = async (tool: ToolRegistration) => (await tool.execute({ query: "token" } as never, api([]), {} as never)) as { output: { text: string }[]; structuredOutput: unknown };
+	const waited = await run(wait!);
+	expect(waited.structuredOutput).toEqual({ verdict: "completed", reports: [{ threadId: "t", truncated: true, report: "[AGENT, truncated]: the token is ${GITHUB_TOKEN}…\n[The answer was cut; read it whole with thread_read]" }] });
+	expect(waited.output[0]!.text).toBe(JSON.stringify(waited.structuredOutput));
+	const found = await run(search!);
+	expect(found.structuredOutput).toEqual({ matches: [{ snippet: "…my token is ${GITHUB_TOKEN}…, and ghp… is not one" }] });
+	expect(found.output[0]!.text).toBe(JSON.stringify(found.structuredOutput));
+});
