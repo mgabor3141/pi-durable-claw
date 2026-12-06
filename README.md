@@ -719,8 +719,8 @@ Claude Code's `oauth` block is read:
 used: the redirect URI is always the host's. Register `<CLAW_PUBLIC_URL>/host/oauth/callback` with a server that needs
 a pre-registered client. Many authorization servers accept plain `http` only on loopback, so with a non-loopback
 `CLAW_PUBLIC_URL`, use `https` (remote access, or Tailscale Serve) or the paste fallback. With remote access on and
-`CLAW_PUBLIC_URL` unset, the callback is the tailnet address, chosen at start: restart the harness after turning
-remote access on for the first time.
+`CLAW_PUBLIC_URL` unset, the callback is the tailnet address once remote access serves HTTPS, read at each sign-in:
+no restart is needed. A link made before keeps the address it was made with, so start that sign-in again.
 
 ## Secrets
 
