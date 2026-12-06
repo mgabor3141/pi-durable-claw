@@ -35,7 +35,7 @@ import { BrowserBroker, browserEndpoint } from "./browser-broker.ts";
 import { deviceName, readRemoteEnabled, readStatusFile, statusFile, Tailnet, tailnetUrl, writeRemoteEnabled, type TailnetStatus } from "./tailnet.ts";
 import { attachT3, DESKTOP_APP_ORIGIN, mintPairingCode } from "@mgabor3141/pi-durable-t3";
 import { frontendConfig, pairingText } from "./frontend.ts";
-import { installShutdown } from "./shutdown.ts";
+import { closeHarnessFirst, installShutdown } from "./shutdown.ts";
 import { ntfyCheck, ntfyConfig, ntfySender } from "./ntfy.ts";
 import { machineApprovalMs, Machines, type MachinesBridge, machinesCommand } from "./machines.ts";
 import { titleThread } from "./title.ts";
@@ -382,14 +382,19 @@ async function main(): Promise<void> {
 		// First: the notifications that wait for the user to come back are sent now, while the rest closes. Nothing is
 		// kept of them, and the bridge, which sends them as it closes too, is closed late.
 		void t3.flushNotifications();
-		memory?.close();
-		machines.close();
-		await tailnet.close();
-		await mcp.close();
-		await t3.close();
-		// After the preview has let go of its tabs: Chromium closes as a user's would, and writes its profile.
-		await broker?.close();
-		await harness.close(BACKGROUND_CONTEXT);
+		// Then the harness, before what its calls use: a call in flight is cut off as by a restart, not failed.
+		await closeHarnessFirst(
+			() => harness.close(BACKGROUND_CONTEXT),
+			async () => {
+				memory?.close();
+				machines.close();
+				await tailnet.close();
+				await mcp.close();
+				await t3.close();
+				// After the preview has let go of its tabs: Chromium closes as a user's would, and writes its profile.
+				await broker?.close();
+			},
+		);
 	};
 
 	// Crash resume: the caller resumes AFTER the attach resolved (the bridge's contract). An interrupted codemode call
