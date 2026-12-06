@@ -240,10 +240,10 @@ first connection still asks, to show you its host key), and `/machines revoke <n
 the connection, ending what runs there. A grant bounds the harness's connection, not what the agent sets up while it
 has one: with one allowed command it can add its own workspace key to the machine's `authorized_keys`, say, and reach
 it with `ssh` from the workspace from then on, with no card, after the grant ends and after a revoke. For a machine
-that must stay out of the agent's reach, do not allow it, or check its `authorized_keys` afterwards. You allow a
-machine at its address: when `machine_add` gives it another host,
-user or port, its grants go, and with another host or port, its trusted host key too. The harness
-reaches a machine from its container, as the workspace does: a machine the workspace reaches, it reaches.
+that must stay out of the agent's reach, do not allow it, or check its `authorized_keys` afterwards. You allow a machine
+at its address: when `machine_add` gives it another host, user or port, its grants go, and with another host or port,
+its trusted host key too. The harness reaches a machine from its container, as the workspace does: a machine the
+workspace reaches, it reaches.
 
 `/machines` is yours alone: it is answered only when you type it in T3. The same text sent by an agent (with
 `thread_prompt`, or T3's `t3_thread_send`), by an outside MCP client or as a scheduled task's prompt is a message for
