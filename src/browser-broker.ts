@@ -373,6 +373,12 @@ export class BrowserBroker {
 			const profile = browser.contexts()[0];
 			if (profile === undefined) throw new Error("the browser has no default context");
 			const sentinel = profile.pages()[0] ?? (await profile.newPage());
+			// close() came while this connected and found no browser to let go of: this one is let go of here, as it would have.
+			// (Cast here and below: TypeScript keeps the state set above, but close() changes it while this awaits.)
+			if ((this.#state as BrokerState) === "closed") {
+				await this.#closeBrowser(browser);
+				throw new BrokerError("the browser broker is closed");
+			}
 			const generation = ++this.#generation;
 			this.#browser = browser;
 			this.#profile = profile;
@@ -392,6 +398,7 @@ export class BrowserBroker {
 			return browser;
 		} catch (error) {
 			await browser?.close().catch(() => undefined);
+			if ((this.#state as BrokerState) === "closed") throw error;
 			this.#lastError = this.#withoutToken(message(error));
 			this.#slotTaken = /\b429\b|too many requests/iu.test(this.#lastError);
 			// Another client holding the only slot will not let go soon: wait longer.

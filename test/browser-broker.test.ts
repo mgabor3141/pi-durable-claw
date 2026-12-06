@@ -156,6 +156,51 @@ describe("broker parts", () => {
 	});
 });
 
+// close() finds no browser while one is still connecting. The one that arrives afterwards is let go of too: otherwise the
+// closed broker keeps the connection (Browserless's only slot), Chromium is never told to close (so it does not write
+// its profile), and browser() serves it again.
+describe("a broker closed while it connects", () => {
+	it("lets go of the browser that arrives after close", async () => {
+		const { dir, paths } = await scratch();
+		let arrive!: (browser: Browser) => void;
+		let closed = false;
+		const page = { isClosed: () => false };
+		const profile = { pages: () => [page], on: () => undefined };
+		const browser = {
+			contexts: () => [profile],
+			on: () => undefined,
+			isConnected: () => !closed,
+			close: async () => {
+				closed = true;
+			},
+			newBrowserCDPSession: async () => {
+				throw new Error("no CDP here");
+			},
+		} as unknown as Browser;
+		const broker = new BrowserBroker({
+			endpoint: "ws://browserless:3000/",
+			...paths,
+			log: quiet,
+			connect: () =>
+				new Promise<Browser>((resolve) => {
+					arrive = resolve;
+				}),
+		});
+		try {
+			const connecting = broker.browser().catch(() => undefined);
+			await broker.close();
+			arrive(browser);
+			await connecting;
+			expect(closed).toBe(true);
+			await expect(broker.browser()).rejects.toThrow("closed");
+		} finally {
+			// Its reaper must find no browser once the test is over.
+			closed = true;
+			await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+		}
+	});
+});
+
 describe("web_fetch's browser fallback", () => {
 	const reader = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
 
