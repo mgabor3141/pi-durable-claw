@@ -144,13 +144,21 @@ export class SecretStore {
 	 * value's placeholder too: the cut may fall inside a value. */
 	scrubCut(text: string): string {
 		const scrubbed = this.scrub(text);
-		let cut: { length: number; placeholder: string } | undefined;
+		const cut = this.startAtEnd(scrubbed, MIN_CUT_PREFIX);
+		return cut === undefined ? scrubbed : scrubbed.slice(0, -cut.length) + cut.placeholder;
+	}
+
+	/** The longest end of `text`, of `min` characters or more, that is the start of a value `scrub` replaces (and not all
+	 * of it), with that value's placeholder. */
+	startAtEnd(text: string, min: number): { length: number; placeholder: string } | undefined {
+		let found: { length: number; placeholder: string } | undefined;
+		const last = text.charCodeAt(text.length - 1);
 		for (const [value, placeholder] of this.#scrubbed()) {
-			for (let length = Math.min(value.length - 1, scrubbed.length); length >= MIN_CUT_PREFIX && length > (cut?.length ?? 0); length--) {
-				if (scrubbed.endsWith(value.slice(0, length))) cut = { length, placeholder };
+			for (let length = Math.min(value.length - 1, text.length); length >= min && length > (found?.length ?? 0); length--) {
+				if (value.charCodeAt(length - 1) === last && text.endsWith(value.slice(0, length))) found = { length, placeholder };
 			}
 		}
-		return cut === undefined ? scrubbed : scrubbed.slice(0, -cut.length) + cut.placeholder;
+		return found;
 	}
 
 	/** Each value `scrub` replaces, with what replaces it, the longest first. */
@@ -243,11 +251,28 @@ export function withSecrets(tool: ToolRegistration, store: SecretStore, log: Log
 				runArgs = mapStrings(args, (text) => store.substituteKnown(text, used));
 			}
 			if (used.size > 0) log.info("secrets used", { tool: tool.name, names: [...used], conversationId: api.conversationId });
+			// A value can be split between two chunks of output (and a character between two chunks of bytes): the end of
+			// a chunk that starts a value is held back until the next chunk shows whether the value goes on. Without a
+			// text of its own (bash's), a result's text is what streamed.
+			const decoder = new TextDecoder();
+			let held = "";
+			const flush = (scrub: (text: string) => string) => {
+				held += decoder.decode();
+				if (held !== "") api.output(scrub(held));
+				held = "";
+			};
 			const scrubbing = new Proxy(api, {
 				get(target, key, receiver) {
+					if (key === "retainedOutput") return () => (flush((text) => store.scrub(text)), target.retainedOutput());
 					if (key !== "output") return Reflect.get(target, key, receiver);
-					return (chunk: string | Uint8Array, skipped?: never) =>
-						target.output(typeof chunk === "string" ? store.scrub(chunk) : new TextEncoder().encode(store.scrub(new TextDecoder().decode(chunk))), skipped);
+					return (chunk: string | Uint8Array, skipped?: never) => {
+						// Output was left out before this chunk: what was held ends where it was cut.
+						if (skipped !== undefined) flush((text) => store.scrubCut(text));
+						const text = store.scrub(held + (typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true })));
+						const start = text.length - (store.startAtEnd(text, 1)?.length ?? 0);
+						held = text.slice(start);
+						if (start > 0 || skipped !== undefined) target.output(text.slice(0, start), skipped);
+					};
 				},
 			}) as ToolExecutionApi;
 			try {
@@ -256,6 +281,8 @@ export function withSecrets(tool: ToolRegistration, store: SecretStore, log: Log
 			} catch (error) {
 				if (error instanceof Error) error.message = store.scrub(error.message);
 				throw error;
+			} finally {
+				flush((text) => store.scrub(text));
 			}
 		},
 	} as ToolRegistration;

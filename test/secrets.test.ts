@@ -195,3 +195,46 @@ it("t3_queue's queued message cut short inside a saved secret's value gives the 
 	expect(result.structuredOutput).toEqual(scrubbed);
 	expect(result.output[0]!.text).toBe(JSON.stringify(scrubbed));
 });
+
+it("a value a command prints across two chunks of its output is scrubbed in what streams, which is the text the model reads", async () => {
+	const { secrets } = await store();
+	// pi-durable's bash returns no text: the model reads the output streamed through `api.output`, as the harness kept it.
+	const streamed: string[] = [];
+	const bytes = new TextEncoder().encode("café\n");
+	const tool = {
+		name: "bash",
+		description: "streams in chunks",
+		parameters: object({}),
+		async execute(_args: unknown, api: { output(chunk: string | Uint8Array): void; retainedOutput(): { text: string } }) {
+			api.output("token=ghp_0123");
+			api.output("456789abcdef\n");
+			api.output(bytes.subarray(0, 4));
+			api.output(bytes.subarray(4));
+			api.output("it ends in g");
+			return { structuredOutput: { output: api.retainedOutput().text } };
+		},
+	} as unknown as ToolRegistration;
+	const streaming = { conversationId: 7, output: (chunk: string) => void streamed.push(chunk), retainedOutput: () => ({ text: streamed.join(""), truncated: false }) };
+	const result = await withSecrets(tool, secrets, log).execute({ command: "cat token" } as never, streaming as never, {} as never);
+	expect(streamed.join("")).toBe("token=${GITHUB_TOKEN}\ncafé\nit ends in g");
+	expect((result as { structuredOutput: unknown }).structuredOutput).toEqual({ output: "token=${GITHUB_TOKEN}\ncafé\nit ends in g" });
+});
+
+it("output held back as the start of a value, then left out before the next chunk, is scrubbed as a text cut there", async () => {
+	const { secrets } = await store();
+	const streamed: unknown[] = [];
+	const skipped = { bytes: 70_000, newlines: 3, endsWithNewline: false };
+	const tool = {
+		name: "bash",
+		description: "streams around an omission",
+		parameters: object({}),
+		async execute(_args: unknown, api: { output(chunk: string, skipped?: unknown): void }) {
+			api.output("token=ghp_0123");
+			api.output("rest\n", skipped);
+			return { structuredOutput: {} };
+		},
+	} as unknown as ToolRegistration;
+	const streaming = { conversationId: 7, output: (chunk: string, skip?: unknown) => void streamed.push(skip === undefined ? chunk : [chunk, skip]) };
+	await withSecrets(tool, secrets, log).execute({ command: "cat token" } as never, streaming as never, {} as never);
+	expect(streamed).toEqual(["token=", "${GITHUB_TOKEN}", ["rest\n", skipped]]);
+});
