@@ -390,3 +390,20 @@ it("every other bridge tool, and one the bridge adds later, gives a saved secret
 	}
 	expect(seen).toEqual(names.map(() => ({ title: "ghp_0123456789abcdef" })));
 });
+
+it("a thread tool's refusal, JSON text only, is scrubbed of a multi-line value too: its text is parsed and written again", async () => {
+	const { secrets } = await store();
+	const pem = "-----BEGIN KEY-----\nMIIEabc\"def\\ghi\n-----END KEY-----";
+	await secrets.save("PEM", pem);
+	// The bridge answers a refusal as `{ error }` in its text, without an object; the JSON escapes the value.
+	const tool = {
+		name: "t3_queue",
+		description: "refuses as the bridge does",
+		parameters: object({}),
+		async execute() {
+			return { output: [{ type: "text", text: JSON.stringify({ error: `invalid_request: Unknown queued run ${pem}` }) }], isError: true };
+		},
+	} as unknown as ToolRegistration;
+	const result = (await withThreadSecrets([tool], secrets, log)[0]!.execute({} as never, api([]), {} as never)) as { output: { text: string }[] };
+	expect(result.output[0]!.text).toBe(JSON.stringify({ error: "invalid_request: Unknown queued run ${PEM}" }));
+});

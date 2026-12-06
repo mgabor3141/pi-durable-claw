@@ -302,6 +302,17 @@ export function withSecrets(tool: ToolRegistration, store: SecretStore, log: Log
 	} as ToolRegistration;
 }
 
+/** `text`, when it is JSON, parsed, scrubbed and written again (`undefined` when it is not JSON). */
+function scrubbedJson(text: string, store: SecretStore): string | undefined {
+	let value: JsonValue;
+	try {
+		value = JSON.parse(text) as JsonValue;
+	} catch {
+		return undefined;
+	}
+	return JSON.stringify(mapStrings(value, (string) => store.scrubMarkedCuts(string)));
+}
+
 /**
  * `result` with a saved secret's value as its placeholder, and the start of one cut short with "…" too
  * (`scrubMarkedCuts`). A text that is the JSON of the result's object, as the
@@ -310,7 +321,9 @@ export function withSecrets(tool: ToolRegistration, store: SecretStore, log: Log
  */
 function scrubbedResult(result: ToolExecutionResult<JsonValue>, store: SecretStore): ToolExecutionResult<JsonValue> {
 	const scrubbed = mapStrings(result, (text) => store.scrubMarkedCuts(text));
-	if (result.structuredOutput === undefined || result.output === undefined) return scrubbed;
+	if (result.output === undefined) return scrubbed;
+	// A refusal is its JSON text alone (`{ error }`), with no object to write it from: the text's own is parsed.
+	if (result.structuredOutput === undefined) return result.isError === true ? { ...scrubbed, output: result.output.map((block, index) => (block.type === "text" ? { ...block, text: scrubbedJson(block.text, store) ?? store.scrubMarkedCuts(block.text) } : scrubbed.output![index]!)) } : scrubbed;
 	const json = JSON.stringify(result.structuredOutput);
 	const text = JSON.stringify(scrubbed.structuredOutput);
 	return { ...scrubbed, output: result.output.map((block, index) => (block.type === "text" && block.text === json ? { ...block, text } : scrubbed.output![index]!)) };
