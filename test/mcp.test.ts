@@ -334,6 +334,36 @@ describe("the MCP manager", () => {
 		}
 	}, 30_000);
 
+	it("a server that refuses `initialize` and never answers `server/discover` is reported with its own reason", async () => {
+		// pi-mcp (1.8.0) waits up to 10 s for `server/discover` after a refused `initialize`, then reports the refusal;
+		// claw's own connect timeout must be longer, or "did not connect" is all `mcp`'s status says.
+		const server = createServer((request, response) => {
+			let body = "";
+			request.on("data", (chunk: Buffer) => void (body += chunk));
+			request.on("end", () => {
+				const message = (body === "" ? {} : JSON.parse(body)) as { id?: unknown; method?: string };
+				if (message.method !== "initialize") return;
+				response.writeHead(200, { "content-type": "application/json" });
+				response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32001, message: "closed for maintenance until 06:00" } }));
+			});
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const config = await tempConfig({ mcpServers: { docs: { type: "http", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp` } } });
+		// As `host.ts` builds it: no connect timeout of its own.
+		const manager = new McpManager({ source: fileSource(config), retryDelaysMs: [60_000] });
+		try {
+			await manager.load();
+			manager.attach(createRegistry());
+			await manager.start();
+			const tool = manager.extension().tools!.find((candidate) => candidate.name === "mcp")!;
+			const result = (await tool.execute({ action: "status" } as never, {} as never, BACKGROUND_CONTEXT)) as { output: { text: string }[] };
+			expect(result.output[0]!.text).toContain("closed for maintenance until 06:00");
+		} finally {
+			await manager.close();
+			await new Promise((resolve) => (server.closeAllConnections(), server.close(resolve)));
+		}
+	}, 30_000);
+
 	it("a credential a connected server repeats in a later error is scrubbed from the \"MCP client error\" log line", async () => {
 		const SECRET = "docs-key-0123456789abcdef";
 		// A server that connects, but refuses its GET stream with what it was sent; the client reports that through onError.

@@ -85,7 +85,9 @@ type McpState = {
 	extension?: Extension;
 };
 
-const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
+// Longer than the 10 s pi-mcp waits for `server/discover` after a refused `initialize`, so the server's own reason is
+// what a failed connect reports.
+const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 /** How long `mcp`'s status waits for a connected server's sign of life. */
 const PING_TIMEOUT_MS = 5_000;
 const DEFAULT_RETRY_DELAYS_MS = [5_000, 15_000, 60_000, 300_000];
