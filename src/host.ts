@@ -315,6 +315,9 @@ async function main(): Promise<void> {
 			// The preview runs on the broker's connection, in the browser's profile context.
 			...(broker === undefined ? {} : { preview: { source: broker.previewSource() } }),
 			...(ntfy === undefined ? {} : { notifyUser: ntfySender(ntfy) }),
+			// A child's report and the notice of its question reach the parent as a message, past the thread tools'
+			// scrubbing: a saved secret's value in them is its name too, as in what the thread tools return.
+			postedText: (text) => secrets.scrubMarkedCuts(text),
 			log,
 		});
 	} catch (error) {
