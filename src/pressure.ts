@@ -12,9 +12,11 @@ export type WorkspaceFiles = {
 };
 
 const RANK = { none: 0, elevated: 1, severe: 2 } as const;
-// T3's thresholds. Its `SHORT_MEMORY_SHARE`: below a tenth of memory available, T3 calls memory short. Its disk rule
-// (`diskLevel`) for what is left of a fixed size: elevated below 15%, severe below 5%, and a level is left only a
-// quarter above where it was entered, so it does not flicker.
+// T3 grades memory by how long work stalls for it (PSI), which this container's cgroup does not report, so the share
+// left is graded instead, on lines that are claw's: severe below 10% (where T3 starts to count stalls of the whole
+// machine, `SHORT_MEMORY_SHARE`), elevated below 15%. Processes take T3's rule for disk space (`diskLevel`), the one
+// T3 has for what is left of a fixed size: elevated below 15%, severe below 5%. Both leave a level only a quarter
+// above where it was entered, as T3's disk rule does, so it does not flicker.
 const MEMORY_SHARES = { elevated: 0.15, severe: 0.1 } as const;
 const PROCESS_SHARES = { elevated: 0.15, severe: 0.05 } as const;
 const EXIT_FACTOR = 1.25;
@@ -27,8 +29,7 @@ function shareLevel(previous: HostPressureLevel, free: number, total: number, sh
 
 /**
  * Reads the workspace's cgroup (the one `/proc/self/cgroup` names, as T3 finds its own) at each call. Memory is what
- * is left under memory.max, the page cache the kernel reclaims first (`inactive_file`) counted as free, as T3 counts
- * it; processes are what is left under pids.max. Both are `memory`: T3 has no kind for processes, and its warning for
+ * is left under memory.max, the page cache (`file` less `shmem`) counted as free; processes are what is left under pids.max. Both are `memory`: T3 has no kind for processes, and its warning for
  * memory ("Stopping the largest agent helps the rest") is the one that fits. An unlimited one is calm. A workspace
  * without cgroup v2, or a file that cannot be read, fails the call, which the bridge logs.
  */
@@ -58,7 +59,12 @@ export function workspacePressure(files: WorkspaceFiles, context: Context): () =
 		if (memoryMax === null) memory = "none";
 		else {
 			const current = await count(`${cgroup}/memory.current`);
-			const reclaimable = Number(/^inactive_file (\d+)$/m.exec(await read(`${cgroup}/memory.stat`))?.[1] ?? 0);
+			// The page cache, which the kernel drops before memory runs out, less shared memory (tmpfs and the like), which
+			// it cannot drop: closer to the kernel's MemAvailable than T3's `inactive_file` alone, since a file read twice
+			// is active cache and would count as used, and without PSI the share left is all this grades.
+			const stat = await read(`${cgroup}/memory.stat`);
+			const field = (name: string) => Number(new RegExp(`^${name} (\\d+)$`, "m").exec(stat)?.[1] ?? 0);
+			const reclaimable = Math.max(0, field("file") - field("shmem"));
 			memory = shareLevel(memory, memoryMax - (current - reclaimable), memoryMax, MEMORY_SHARES);
 		}
 		const pidsMax = await limit(`${cgroup}/pids.max`);

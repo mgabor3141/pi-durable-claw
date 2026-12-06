@@ -20,7 +20,7 @@ function container(memoryMb: number, pids: number) {
 		"/proc/self/cgroup": "0::/\n",
 		"/sys/fs/cgroup/memory.max": `${2048 * MiB}\n`,
 		"/sys/fs/cgroup/memory.current": `${memoryMb * MiB}\n`,
-		"/sys/fs/cgroup/memory.stat": `anon 1\ninactive_file ${100 * MiB}\nactive_file 5\n`,
+		"/sys/fs/cgroup/memory.stat": `anon 1\nfile ${150 * MiB}\nshmem ${50 * MiB}\ninactive_file ${30 * MiB}\nactive_file ${120 * MiB}\n`,
 		"/sys/fs/cgroup/pids.max": "256\n",
 		"/sys/fs/cgroup/pids.current": `${pids}\n`,
 	});
@@ -31,10 +31,10 @@ it("is calm with room to spare, and names no agent: a thread's share of the work
 	expect(await read()).toEqual({ memory: "none", cpu: "none", io: "none", disk: "none", diskFreeBytes: null, heaviestAgents: [] });
 });
 
-it("grades the memory left under memory.max, page cache the kernel reclaims first counted as free, as T3 counts it", async () => {
+it("grades the memory left under memory.max, page cache counted as free (`file` less `shmem`, which cannot be dropped)", async () => {
 	const files = container(1800, 90);
 	const read = workspacePressure(files, BACKGROUND_CONTEXT);
-	// 1800 MiB used, 100 MiB of it reclaimable: 348 of 2048 MiB left, 17%.
+	// 1800 MiB used, 150 MiB of it files and 50 MiB of those shared memory: 348 of 2048 MiB left, 17%.
 	expect((await read()).memory).toBe("none");
 	// 1900 - 100: 248 MiB left, 12%: below 15%.
 	files.files["/sys/fs/cgroup/memory.current"] = `${1900 * MiB}`;
@@ -49,6 +49,14 @@ it("grades the memory left under memory.max, page cache the kernel reclaims firs
 	expect((await read()).memory, "268 MiB left, 13%").toBe("elevated");
 	files.files["/sys/fs/cgroup/memory.current"] = `${1760 * MiB}`;
 	expect((await read()).memory, "388 MiB left, 19%: past 18.75%").toBe("none");
+});
+
+it("counts the page cache in use as free too: the kernel drops it before memory runs out", async () => {
+	const files = container(1900, 90);
+	// Most of the cache recently read again: active, not inactive.
+	files.files["/sys/fs/cgroup/memory.stat"] = `anon ${1300 * MiB}\nfile ${600 * MiB}\nshmem ${200 * MiB}\ninactive_file ${50 * MiB}\nactive_file ${550 * MiB}\n`;
+	// 1900 - (600 - 200): 548 MiB left, 27%. Counting only inactive_file, 198 MiB (10%) would read as short.
+	expect((await workspacePressure(files, BACKGROUND_CONTEXT)()).memory).toBe("none");
 });
 
 it("counts processes near pids.max as memory, the warning that says to stop the largest agent", async () => {
@@ -70,7 +78,7 @@ it("reads the cgroup /proc/self/cgroup names, and is calm where nothing is limit
 		"/proc/self/cgroup": "0::/docker/abc\n",
 		"/sys/fs/cgroup/docker/abc/memory.max": "max\n",
 		"/sys/fs/cgroup/docker/abc/memory.current": `${4000 * MiB}\n`,
-		"/sys/fs/cgroup/docker/abc/memory.stat": "inactive_file 0\n",
+		"/sys/fs/cgroup/docker/abc/memory.stat": "file 0\nshmem 0\n",
 		"/sys/fs/cgroup/docker/abc/pids.max": "max\n",
 		"/sys/fs/cgroup/docker/abc/pids.current": "5000\n",
 	});
