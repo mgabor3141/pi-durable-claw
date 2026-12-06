@@ -123,9 +123,8 @@ Nothing updates on its own.
   wrote. It refuses when the version before cannot read the database as it is now: a newer pi moves `durable.db` to a
   newer schema the first time it opens it (pi 1.8.0 to schema 3), and an older one does not start on that. The version
   that runs then keeps running, and the data is left as it is (reading it may leave SQLite's `durable.db-wal` and
-  `durable.db-shm` beside it). Going back needs that copy, and loses what was written since. It also refuses while
-  the version it switched to has not served yet, which may still be moving the database forward. The check is the
-  launcher's, which comes with the image: an image built before it goes back without asking.
+  `durable.db-shm` beside it). Going back needs that copy, and loses what was written since. The check is the launcher's,
+  which comes with the image: an image built before it goes back without asking.
 - `CLAW_VERSION` in `.env` names the version to run instead: a branch, a tag or a commit of this repository. A
   start with another version installed switches to it, and `claw update` then follows that branch. Unset, the
   harness keeps the version it has until you run `claw update`.

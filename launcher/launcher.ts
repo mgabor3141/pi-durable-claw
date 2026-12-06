@@ -507,9 +507,6 @@ export function rollback(config: LauncherConfig): string {
 	const state = readState(config.app);
 	if (specOf(config.pin) !== "latest") throw new LauncherError(`CLAW_VERSION is ${specOf(config.pin)}, and the harness returns to it at every start: change it in .env instead`);
 	if (state.previous === null || versionInfo(config.app, state.previous) === undefined) throw new LauncherError("there is no version before this one to go back to");
-	// Until the version switched to has served, its first start may still be moving the database to a newer schema, in a
-	// transaction not yet committed: read now, the database would still be at the schema the version before reads.
-	if (state.unproven) throw new LauncherError(`version ${state.current} has not served yet since the switch to it, so it may still be moving the database to a newer schema. Nothing was changed; try again once it serves.`);
 	// Going back without the data from before the update would leave a harness that does not start, and the copy is
 	// not put back here: that loses what was written since, which is the owner's to choose.
 	const unreadable = unreadableData(config, state.previous);
