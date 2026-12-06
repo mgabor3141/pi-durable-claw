@@ -40,6 +40,7 @@ import { closeHarnessFirst, installShutdown } from "./shutdown.ts";
 import { ntfyCheck, ntfyConfig, ntfySender } from "./ntfy.ts";
 import { machineApprovalMs, Machines, type MachinesBridge, machinesCommand } from "./machines.ts";
 import { titleThread } from "./title.ts";
+import { workspacePressure } from "./pressure.ts";
 
 // An empty setting is an unset one (an `.env` line left blank).
 const PORT = Number(setting(process.env, "CLAW_PORT") ?? 3775);
@@ -255,6 +256,7 @@ async function main(): Promise<void> {
 		log,
 	});
 
+	const env = workspaceEnv(workspace.connection, "/");
 	let t3;
 	try {
 		t3 = await attachT3(harness, {
@@ -265,7 +267,7 @@ async function main(): Promise<void> {
 			attachmentsDir: join(WORKSPACE_HOME, "attachments"),
 			// T3 works in the workspace container, with `/` as its root: every absolute path in the protocol is an
 			// environment path, and there is no harness-filesystem fallback.
-			env: workspaceEnv(workspace.connection, "/"),
+			env,
 			listen,
 			label: LABEL,
 			// CLAW_WEB_APP: a build of your own, or none; unset, the bridge serves the T3 web app it comes with.
@@ -296,6 +298,8 @@ async function main(): Promise<void> {
 			// A child's report and the notice of its question reach the parent as a message, past the thread tools'
 			// scrubbing: a saved secret's value in them is its name too, as in what the thread tools return.
 			postedText: (text) => secrets.scrubMarkedCuts(text),
+			// T3's machine load warnings, of the workspace: its memory and processes against its container's limits.
+			hostPressure: workspacePressure(env, BACKGROUND_CONTEXT),
 			log,
 		});
 	} catch (error) {
