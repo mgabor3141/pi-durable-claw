@@ -27,6 +27,7 @@ import { imageProcessor } from "./images.ts";
 import { McpManager } from "./mcp/manager.ts";
 import { workspaceSource } from "./mcp/config.ts";
 import { McpOAuth } from "./mcp/oauth.ts";
+import { OAUTH_CALLBACK_PATH, oauthRoutes } from "./mcp/callback.ts";
 import { SecretStore, withSecrets, withThreadSecrets } from "./secrets.ts";
 import { connectWorkspace, ensureKeypair, WORKSPACE_HOME, workspaceEnv, workspaceTarget } from "./workspace.ts";
 import { setting, settingList } from "./env.ts";
@@ -57,29 +58,6 @@ const log = {
 	info: (message: string, fields?: Record<string, unknown>) => console.log(JSON.stringify({ t: new Date().toISOString(), level: "info", message, ...fields })),
 	warn: (message: string, fields?: Record<string, unknown>) => console.log(JSON.stringify({ t: new Date().toISOString(), level: "warn", message, ...fields })),
 };
-
-/** Where an OAuth sign-in returns (a public route on T3's listener; its `state` is the check). */
-const OAUTH_CALLBACK_PATH = "/host/oauth/callback";
-
-/** The page the user's browser lands on after approving (or refusing) a sign-in. */
-async function oauthCallback(mcp: McpManager, request: Request): Promise<Response> {
-	const page = (status: number, title: string, text: string) =>
-		new Response(
-			`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title><body style="font:16px system-ui;max-width:32em;margin:4em auto;padding:0 1em"><h1 style="font-size:1.3em">${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p></body>`,
-			{ status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } },
-		);
-	try {
-		const server = await mcp.completeSignIn(new URL(request.url).searchParams);
-		return page(200, `Signed in to ${server}`, "The agent can use it now. You can close this tab.");
-	} catch (error) {
-		log.warn("MCP sign-in failed", { error: error instanceof Error ? error.message : String(error) });
-		return page(400, "Sign-in failed", error instanceof Error ? error.message : String(error));
-	}
-}
-
-function escapeHtml(text: string): string {
-	return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
-}
 
 const USAGE = `usage: node src/host.ts --root <dir> [--listen <host>] [--workspace <host:port>] [--pubkey-dir <dir>]
        node src/host.ts --root <dir> pair
@@ -294,7 +272,7 @@ async function main(): Promise<void> {
 			...(frontend.webApp === undefined ? {} : { webApp: frontend.webApp }),
 			// T3's desktop app, and the web apps served elsewhere that CLAW_CORS_ORIGINS lets call.
 			corsOrigins: [DESKTOP_APP_ORIGIN, ...frontend.origins],
-			routes: [{ method: "GET", path: OAUTH_CALLBACK_PATH, handle: (request) => oauthCallback(mcp, request) }],
+			routes: oauthRoutes(mcp, oauth, log),
 			commands: [machinesCommand(machines)],
 			titleThread: titleThread(harness, models),
 			// A webhook task's URL: where a sender reaches this harness (CLAW_PUBLIC_URL, else the tailnet address).

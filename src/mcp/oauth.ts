@@ -62,7 +62,7 @@ export class McpOAuth {
 	readonly #secrets: SecretResolver | undefined;
 	/** Sign-ins waiting for their redirect, by `state`, with the redirect URI each started with: its code exchange names it
 	 * again. Kept in memory: a restart ends them, and the user starts again. */
-	readonly #pending = new Map<string, { readonly server: string; readonly authorization: McpSignInRedirect; readonly redirectUrl: string }>();
+	readonly #pending = new Map<string, { readonly server: string; readonly authorization: McpSignInRedirect; readonly redirectUrl: string; readonly entry: SignInEntry }>();
 	/** The challenge each server last answered a request with: its resource metadata URL and scope apply to the sign-in.
 	 * With the address that answered: a challenge names where to sign in, and says nothing of another address the name is
 	 * given later. */
@@ -117,8 +117,17 @@ export class McpOAuth {
 		if (started.kind === "authorized") return undefined;
 		// A server has one sign-in at a time: pi-mcp keeps one `state` and verifier per server, so an older link is dead.
 		for (const [state, pending] of this.#pending) if (pending.server === server) this.#pending.delete(state);
-		this.#pending.set(started.state, { server, authorization: started, redirectUrl });
+		const metadataUrl = oauthOf(config)?.authServerMetadataUrl;
+		const entry: SignInEntry = { url, config, ...(metadataUrl === undefined ? {} : { authServerMetadataUrl: this.#resolve(metadataUrl) }) };
+		this.#pending.set(started.state, { server, authorization: started, redirectUrl, entry });
 		return { link: started.authorizationUrl, redirectUri: started.redirectUrl };
+	}
+
+	/** The sign-in a redirect's `state` is for, and the entry it was started for, for the page that asks the user to
+	 * finish it. Finishing it under an entry changed since is refused (`#serverStore`), so this is where it goes. */
+	pendingSignIn(state: string): { readonly server: string; readonly entry: SignInEntry } | undefined {
+		const pending = this.#pending.get(state);
+		return pending === undefined ? undefined : { server: pending.server, entry: pending.entry };
 	}
 
 	/** Finish a sign-in from the redirect's query (`code`, `state`, `iss`, or `error`). Answers the server it signed in. */
@@ -213,6 +222,13 @@ export class McpOAuth {
 	#resolve(text: string): string {
 		return this.#secrets === undefined ? text : this.#secrets.substitute(text).text;
 	}
+}
+
+/** A server's entry as a sign-in was started for it: its `url` and `authServerMetadataUrl` resolved, and as written. */
+export interface SignInEntry {
+	readonly url: string;
+	readonly authServerMetadataUrl?: string;
+	readonly config: McpServerConfig;
 }
 
 /** pi-mcp's state, and the `authServerMetadataUrl` the sign-in was made with (none: by discovery). */

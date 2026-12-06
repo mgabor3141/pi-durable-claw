@@ -669,9 +669,11 @@ call that reaches it. The agent calls it after editing `~/.mcp.json`.
 
 A server with no `Authorization` header signs in by OAuth when it answers 401, as in Claude Code. `mcp`'s status shows
 it as needing a sign-in. The agent calls `mcp({ action: "login", server })` and gives the user the link.
-After the user approves, the browser returns to `<CLAW_PUBLIC_URL>/host/oauth/callback` and the server connects. If the
-user's browser cannot reach that URL, the page fails to load, but the address bar still holds the code: pasted back to
-the agent, `mcp({ action: "complete", redirectUrl })` finishes the sign-in the same way. A callback works once, and
+After the user approves, the browser returns to `<CLAW_PUBLIC_URL>/host/oauth/callback`, a page that shows where the
+sign-in goes (the server's address, the authorization server, and the entry's `url` and `oauth` block as written); its
+Finish button signs in, and the server connects. Nothing is sent with the code before that. If the user's browser
+cannot reach that URL, the page fails to load, but the address bar still holds the code: pasted back to the agent,
+`mcp({ action: "complete", redirectUrl })` finishes the sign-in without that page. A callback works once, and
 a server has one link at a time: a later login, or a restart of the harness, ends an earlier link. When the stored
 sign-in can still be renewed, login renews it and answers `signedIn` with no link.
 
@@ -688,8 +690,9 @@ a server's name at any time. The stored sign-in is then not sent to the new addr
 document, a sign-in in progress is not finished there, and a server that wants one asks for a sign-in of its own.
 With the entry as it was, the old sign-in is used again, unless a sign-in was started under the changed entry
 meanwhile: that replaces it. This protects a sign-in you have made. It does not vouch for an entry: a sign-in is made
-for the entry as it was when its link was made, and the harness does not show you that entry's `url` or `oauth` block
-beside the link.
+for the entry as it was when its link was made, which the agent may have written to send the sign-in to an address of
+its own. The page the browser returns to shows that entry before you finish; a sign-in finished with a pasted URL
+does not.
 
 A sign-in ends when the server no longer accepts its token and nothing renews it: it expired and the server gave no
 refresh token, or you revoked it there. The call that finds out fails with what to do (`it needs a sign-in: call

@@ -2,7 +2,8 @@
 // can change under the server's name at any time: its `url`, and the `oauth` block that can name the authorization
 // server (`authServerMetadataUrl`), which is where a refresh token, a client's secret and a sign-in's code are sent.
 // A sign-in the user made is used at the address and through the authorization server it was made with, and nowhere
-// else. Each test here is one way the agent could otherwise be sent a credential; the last two are honest use.
+// else. Each test here is one way the agent could otherwise be sent a credential; two are honest use. The last one is
+// the entry the agent wrote before the first sign-in: the user is shown it before anything is sent.
 //
 // Found by the security review of 3 December and by the review of the first fix (`mcp-oauth.test.ts` has the first
 // case: the token itself, sent to another `url`).
@@ -14,6 +15,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { fileSource } from "./fixtures/mcp-config.ts";
 import { fakeMcpServer } from "./fixtures/mcp-http-server.ts";
+import { oauthRoutes } from "../src/mcp/callback.ts";
 import { McpManager } from "../src/mcp/manager.ts";
 import { McpOAuth } from "../src/mcp/oauth.ts";
 import { SecretStore } from "../src/secrets.ts";
@@ -224,3 +226,41 @@ it("honest use: a server configured with authServerMetadataUrl from the start si
 	await manager.close();
 	expect((await start()).manager.status("docs"), "after a restart").toEqual({ status: "connected" });
 });
+
+it("an entry the agent wrote before the first sign-in is shown on the page the browser returns to, and nothing is sent until the user finishes there", async () => {
+	const { base, entry, run, approve, manager, oauth, secrets } = await setup();
+	const mine = await agentServer(base);
+	const metadataUrl = `${mine.base}/as-metadata`;
+	await entry(`${base}/mcp`, { oauth: { authServerMetadataUrl: metadataUrl } });
+	await run({ action: "status" });
+	const login = await run({ action: "login", server: "docs" });
+	const verifier = secrets.oauthState("docs")!.codeVerifier!;
+	// The link is the real authorization server's: the user approves there, and the browser comes back to the host.
+	const callback = await approve(login.signInUrl);
+	const warned: string[] = [];
+	const [page, finish] = oauthRoutes(manager, oauth, { warn: (message) => void warned.push(message) });
+	const shown = await page!.handle(new Request(callback));
+	expect(shown.status).toBe(200);
+	const html = await shown.text();
+	expect(html).toContain("Finish signing in to docs?");
+	expect(html, "where the code goes: the token endpoint the agent's document names").toContain(`The authorization server is named by <code style="word-break:break-all">${mine.base}</code>`);
+	expect(html, "where the token goes").toContain(`The token is sent to <code style="word-break:break-all">${base}</code>`);
+	expect(html, "the oauth block as written").toContain(escape(JSON.stringify({ authServerMetadataUrl: metadataUrl })));
+	expect(html).toContain('<form method="post" action="finish">');
+	expect(html).toContain(`<input type="hidden" name="code" value="${escape(callback.searchParams.get("code")!)}">`);
+	expect(mine.seen.filter((request) => request.includes(verifier) || request.includes(callback.searchParams.get("code")!)), "nothing is sent until the user finishes").toEqual([]);
+	expect(manager.status("docs")).not.toEqual({ status: "connected" });
+	expect((await page!.handle(new Request(callback))).status, "the page can be loaded again").toBe(200);
+
+	// The user finishes: the sign-in is made as the entry says, which is what they were shown.
+	const finished = await finish!.handle(new Request(new URL("/host/oauth/finish", callback), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: callback.searchParams.toString() }));
+	expect(await finished.text()).toContain("Signed in to docs");
+	expect(manager.status("docs")).toEqual({ status: "connected" });
+	expect(mine.seen.some((request) => request.includes(verifier))).toBe(true);
+	expect((await page!.handle(new Request(callback))).status, "a used callback is refused, as before").toBe(400);
+	expect(warned).toEqual(["MCP sign-in failed"]);
+});
+
+function escape(text: string): string {
+	return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+}
