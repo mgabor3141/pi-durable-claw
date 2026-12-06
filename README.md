@@ -237,7 +237,11 @@ needs ahead, and connect to it once from a thread so its host key is trusted.
 `/machines` lists the machines, their address, their access in the thread you send it in, whether a connection is open,
 and the trusted host key. `/machines allow <name> <30m|8h|2d|thread|always>` grants without a card (but a machine's
 first connection still asks, to show you its host key), and `/machines revoke <name>` takes every grant back and closes
-the connection, ending what runs there. You allow a machine at its address: when `machine_add` gives it another host,
+the connection, ending what runs there. A grant bounds the harness's connection, not what the agent sets up while it
+has one: with one allowed command it can add its own workspace key to the machine's `authorized_keys`, say, and reach
+it with `ssh` from the workspace from then on, with no card, after the grant ends and after a revoke. For a machine
+that must stay out of the agent's reach, do not allow it, or check its `authorized_keys` afterwards. You allow a
+machine at its address: when `machine_add` gives it another host,
 user or port, its grants go, and with another host or port, its trusted host key too. The harness
 reaches a machine from its container, as the workspace does: a machine the workspace reaches, it reaches.
 
