@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { mkdir } from "node:fs/promises";
+import { mkdir, symlink } from "node:fs/promises";
 import { advertised, deviceName, readRemoteEnabled, Tailnet, tailnetUrl, writeRemoteEnabled, type TailnetStatus } from "../src/tailnet.ts";
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -136,4 +136,34 @@ it("a malformed remote.json fails loudly", async () => {
 	const { root } = await setup({ lines: [] });
 	await writeFile(join(root, "remote.json"), JSON.stringify({ enabled: "yes" }));
 	expect(() => readRemoteEnabled(root)).toThrow(/"enabled" must be true or false/);
+});
+
+// A program that cannot be started (not installed yet, or EAGAIN when the container's processes run out) emits "error"
+// and never "exit". It is tried again all the same, as one that exited, while remote access stays on.
+it("tries the program again when it could not be started", { timeout: 20_000 }, async () => {
+	const root = await mkdtemp(join(tmpdir(), "claw-tailnet-"));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const script = join(root, "stand-in.cjs");
+	const control = join(root, "plan.json");
+	await writeFile(script, STAND_IN);
+	await writeFile(control, JSON.stringify({ lines: [RUNNING] }));
+	// Not there at the first start; there by the first retry.
+	const program = join(root, "node-later");
+	const warnings: string[] = [];
+	const tailnet = new Tailnet({
+		root,
+		hostname: "claw",
+		allow: [],
+		port: 3775,
+		workspace: { host: "workspace", port: 22, user: "agent", sshDir: "/data/ssh", hostKeyAlias: "claw-workspace" },
+		command: [program, script, control],
+		log: { info: () => undefined, warn: (message) => void warnings.push(message) },
+		pollMs: 50,
+	});
+	cleanups.unshift(() => tailnet.close());
+	writeRemoteEnabled(root, true);
+	tailnet.start();
+	await until(() => warnings.includes("remote access: claw-tailnet did not start"));
+	await symlink(process.execPath, program);
+	await until(async () => (await readFile(`${control}.runs`, "utf8").catch(() => "")) !== "", 8_000);
 });

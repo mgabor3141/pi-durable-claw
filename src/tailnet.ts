@@ -179,8 +179,7 @@ export class Tailnet implements RemoteAccess {
 		const child = spawn(command[0]!, args, { stdio: ["ignore", "pipe", "pipe"] });
 		this.#child = child;
 		for (const stream of [child.stdout!, child.stderr!]) createInterface({ input: stream }).on("line", (line) => log.info(`tailnet: ${line}`));
-		child.once("error", (error) => log.warn("remote access: claw-tailnet did not start", { error: error.message }));
-		child.once("exit", (code, signal) => {
+		const ended = (code: number | null, signal: NodeJS.Signals | null) => {
 			if (this.#child === child) this.#child = undefined;
 			this.#setStatus(undefined);
 			if (this.#closed || !this.#enabled) return;
@@ -192,7 +191,14 @@ export class Tailnet implements RemoteAccess {
 				if (!this.#closed && this.#enabled && this.#child === undefined) this.#spawn();
 			}, this.#backoffMs);
 			this.#backoffMs = Math.min(this.#backoffMs * 2, BACKOFF_MAX_MS);
+		};
+		child.once("error", (error) => {
+			log.warn("remote access: claw-tailnet did not start", { error: error.message });
+			// A program that could not be started (not there yet, or EAGAIN when the processes run out) never emits "exit":
+			// it is tried again the same way.
+			if (child.pid === undefined) ended(null, null);
 		});
+		child.once("exit", ended);
 	}
 
 	/** A new status file: this run's report, once the program runs (the program rewrites it on every change). */
