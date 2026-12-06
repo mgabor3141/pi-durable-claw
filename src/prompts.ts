@@ -564,12 +564,12 @@ export const BROWSER_NOTES = {
 /* -------------------------------------------------------------------------- */
 
 export const MACHINE_ADD_TOOL_DESCRIPTION =
-	"Add another machine the harness can reach, or change one, under a name. Returns the harness's public key for it: put that line in ~/.ssh/authorized_keys of the user there (with access you have, or ask the user to). The private key stays with the harness. Then pass machine: name to bash, read, write or edit; the first use asks the user to approve the connection.";
+	"Add another machine the harness can reach, or change one, under a name. Returns the harness's public key for it: put that line in ~/.ssh/authorized_keys of the user there. The private key stays with the harness. Then pass machine: name to bash, read, write or edit; the first use asks the user to approve the connection.";
 export const MACHINE_ADD_PARAMETERS = {
 	name: "Lowercase letters, digits and dashes: nas, pi, gpu-box",
 	host: "Host name or address",
 	user: "The user to log in as; default the harness's own, node",
-	port: "SSH port; default 22",
+	port: "Default 22",
 	cwd: "Where commands start and relative paths resolve; default that user's home",
 } as const;
 export const MACHINE_REMOVE_TOOL_DESCRIPTION = "Remove a machine: the harness's key for it, its trusted host key, its access grants, and its connection.";

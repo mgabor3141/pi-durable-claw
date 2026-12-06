@@ -144,7 +144,7 @@ Run a command on another machine over SSH, from the workspace with its ~/.ssh ke
 }
 
 ## machine_add
-Add another machine the harness can reach, or change one, under a name. Returns the harness's public key for it: put that line in ~/.ssh/authorized_keys of the user there (with access you have, or ask the user to). The private key stays with the harness. Then pass machine: name to bash, read, write or edit; the first use asks the user to approve the connection.
+Add another machine the harness can reach, or change one, under a name. Returns the harness's public key for it: put that line in ~/.ssh/authorized_keys of the user there. The private key stays with the harness. Then pass machine: name to bash, read, write or edit; the first use asks the user to approve the connection.
 {
   "type": "object",
   "properties": {
@@ -164,7 +164,7 @@ Add another machine the harness can reach, or change one, under a name. Returns 
       "type": "integer",
       "minimum": 1,
       "maximum": 65535,
-      "description": "SSH port; default 22"
+      "description": "Default 22"
     },
     "cwd": {
       "type": "string",
