@@ -166,7 +166,7 @@ async function main(): Promise<void> {
 	// The agent's own MCP configuration, `~/.mcp.json` in the workspace: it adds and edits servers itself; an edit is
 	// picked up before its next request, and a broken entry is reported in its prompt, not fatal.
 	// OAuth sign-ins come back to this host: the user's browser reaches it already (`mcp/oauth.ts`).
-	const oauth = new McpOAuth({ redirectUrl: `${publicUrl(root)}${OAUTH_CALLBACK_PATH}`, store: secrets, secrets });
+	const oauth = new McpOAuth({ redirectUrl: () => `${publicUrl(root)}${OAUTH_CALLBACK_PATH}`, store: secrets, secrets });
 	const mcp = new McpManager({
 		source: workspaceSource(workspaceEnv(workspace.connection), MCP_CONFIG_PATH, BACKGROUND_CONTEXT),
 		logger: log,

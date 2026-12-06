@@ -56,12 +56,13 @@ export function needsSignIn(error: unknown): boolean {
 }
 
 export class McpOAuth {
-	/** The redirect URI every sign-in uses; register it with a server that needs a pre-registered client. */
-	readonly redirectUrl: string;
+	/** Where the host is reached now: the public URL follows remote access, so each sign-in asks. */
+	readonly #redirectUrl: () => string;
 	readonly #store: OAuthStateStore;
 	readonly #secrets: SecretResolver | undefined;
-	/** Sign-ins waiting for their redirect, by `state`. Kept in memory: a restart ends them, and the user starts again. */
-	readonly #pending = new Map<string, { readonly server: string; readonly authorization: McpSignInRedirect }>();
+	/** Sign-ins waiting for their redirect, by `state`, with the redirect URI each started with: its code exchange names it
+	 * again. Kept in memory: a restart ends them, and the user starts again. */
+	readonly #pending = new Map<string, { readonly server: string; readonly authorization: McpSignInRedirect; readonly redirectUrl: string }>();
 	/** The challenge each server last answered a request with: its resource metadata URL and scope apply to the sign-in.
 	 * With the address that answered: a challenge names where to sign in, and says nothing of another address the name is
 	 * given later. */
@@ -69,8 +70,8 @@ export class McpOAuth {
 	/** The end of each server's last refresh, so refreshes of one server run one at a time. */
 	readonly #refreshing = new Map<string, Promise<void>>();
 
-	constructor(options: { redirectUrl: string; store: OAuthStateStore; secrets?: SecretResolver }) {
-		this.redirectUrl = options.redirectUrl;
+	constructor(options: { redirectUrl: () => string; store: OAuthStateStore; secrets?: SecretResolver }) {
+		this.#redirectUrl = options.redirectUrl;
 		this.#store = options.store;
 		this.#secrets = options.secrets;
 	}
@@ -86,6 +87,11 @@ export class McpOAuth {
 			onChallenge: (challenge) => void this.#challenges.set(server, { url, challenge }),
 			redirectUrl: this.redirectUrl,
 		});
+	}
+
+	/** The redirect URI a sign-in uses now; register it with a server that needs a pre-registered client. */
+	get redirectUrl(): string {
+		return this.#redirectUrl();
 	}
 
 	/** Whether `server` last answered that the sign-in lacks a scope: the sign-in itself still works, for what it covers. */
@@ -105,11 +111,12 @@ export class McpOAuth {
 	async login(server: string, url: string, config: McpServerConfig, refused = false): Promise<string | undefined> {
 		const tokens = this.#store.oauthState(server)?.tokens;
 		if (refused && !this.wantsScope(server) && tokens !== undefined && tokens.refresh_token === undefined) await this.#store.saveOAuthState(server, undefined);
-		const started = await startMcpSignIn(this.#signIn(server, url, config));
+		const redirectUrl = this.redirectUrl;
+		const started = await startMcpSignIn(this.#signIn(server, url, config, redirectUrl));
 		if (started.kind === "authorized") return undefined;
 		// A server has one sign-in at a time: pi-mcp keeps one `state` and verifier per server, so an older link is dead.
 		for (const [state, pending] of this.#pending) if (pending.server === server) this.#pending.delete(state);
-		this.#pending.set(started.state, { server, authorization: started });
+		this.#pending.set(started.state, { server, authorization: started, redirectUrl });
 		return started.authorizationUrl;
 	}
 
@@ -118,7 +125,7 @@ export class McpOAuth {
 		const state = params.get("state");
 		const pending = state === null ? undefined : this.#pending.get(state);
 		if (state === null || pending === undefined) throw new Error("This sign-in link is unknown or was already used. Start the sign-in again.");
-		const { server, authorization } = pending;
+		const { server, authorization, redirectUrl } = pending;
 		const error = params.get("error");
 		if (error !== null) throw new Error(`${server}: the authorization server refused: ${params.get("error_description") ?? error}`);
 		const code = params.get("code");
@@ -128,7 +135,7 @@ export class McpOAuth {
 		const iss = params.get("iss");
 		// One use: a code is exchanged once, so a replayed callback (a reloaded page) must not reach the exchange again.
 		this.#pending.delete(state);
-		await completeMcpSignIn({ ...this.#signIn(server, entry.url, entry.config), authorization, response: { code, state, ...(iss === null ? {} : { iss }) } });
+		await completeMcpSignIn({ ...this.#signIn(server, entry.url, entry.config, redirectUrl), authorization, response: { code, state, ...(iss === null ? {} : { iss }) } });
 		this.#challenges.delete(server);
 		return server;
 	}
@@ -141,10 +148,10 @@ export class McpOAuth {
 	}
 
 	/** Both halves of a sign-in take the same options: the client, our redirect URI, and the server's last challenge. */
-	#signIn(server: string, url: string, config: McpServerConfig) {
+	#signIn(server: string, url: string, config: McpServerConfig, redirectUrl: string) {
 		const answered = this.#challenges.get(server);
 		const challenge = answered?.url === url ? answered.challenge : undefined;
-		return { ...this.#client(server, url, config), settings: this.#settings(config), redirectUrl: this.redirectUrl, ...(challenge === undefined ? {} : { challenge }) };
+		return { ...this.#client(server, url, config), settings: this.#settings(config), redirectUrl, ...(challenge === undefined ? {} : { challenge }) };
 	}
 
 	/** pi-mcp's OAuth client for one server, without its settings: its state among the harness's secrets, and our name. */

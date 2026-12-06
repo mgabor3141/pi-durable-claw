@@ -35,7 +35,7 @@ it("signs in through mcp, connects, refreshes by itself, and keeps tokens out of
 	const config = join(dir, "mcp.json");
 	await writeFile(config, JSON.stringify({ mcpServers: { docs: { type: "http", url: `${base}/mcp` } } }));
 	const secrets = new SecretStore(join(dir, "secrets.json"));
-	const oauth = new McpOAuth({ redirectUrl: "http://127.0.0.1:4999/host/oauth/callback", store: secrets, secrets });
+	const oauth = new McpOAuth({ redirectUrl: () => "http://127.0.0.1:4999/host/oauth/callback", store: secrets, secrets });
 	const manager = new McpManager({ source: fileSource(config), secrets, oauth, connectTimeoutMs: 5000 });
 	cleanup.push(() => manager.close());
 	await manager.load();
@@ -94,13 +94,48 @@ it("signs in through mcp, connects, refreshes by itself, and keeps tokens out of
 	expect(await run({ action: "complete", redirectUrl: pasted })).toEqual({ server: "docs", status: "connected" });
 });
 
+it("a sign-in comes back to where the host is reached now; one started before the address moved still completes", async () => {
+	const { base } = await fakeServer();
+	const dir = await mkdtemp(join(tmpdir(), "pdc-oauth-"));
+	cleanup.push(() => rm(dir, { recursive: true, force: true }));
+	const config = join(dir, "mcp.json");
+	await writeFile(config, JSON.stringify({ mcpServers: { docs: { type: "http", url: `${base}/mcp` } } }));
+	const secrets = new SecretStore(join(dir, "secrets.json"));
+	// The host's public URL: loopback at first, the tailnet address once remote access is on (`host.ts` publicUrl).
+	let reachedAt = "http://127.0.0.1:4999";
+	const oauth = new McpOAuth({ redirectUrl: () => `${reachedAt}/host/oauth/callback`, store: secrets, secrets });
+	const manager = new McpManager({ source: fileSource(config), secrets, oauth, connectTimeoutMs: 5000, retryDelaysMs: [60_000] });
+	cleanup.push(() => manager.close());
+	await manager.load();
+	manager.attach(createRegistry());
+	await manager.start();
+	const tool = manager.extension().tools!.find((candidate) => candidate.name === "mcp")!;
+	const run = async (args: unknown) => structuredOf(tool, await tool.execute(args as never, {} as never, {} as never)) as Record<string, string>;
+
+	const before = await run({ action: "login", server: "docs" });
+	expect(before.redirectUri).toBe("http://127.0.0.1:4999/host/oauth/callback");
+	reachedAt = "https://claw.example.ts.net";
+	const callback = new URL((await fetch(before.signInUrl, { redirect: "manual" })).headers.get("location")!);
+	expect(callback.origin).toBe("http://127.0.0.1:4999");
+	expect(await manager.completeSignIn(callback.searchParams), "its code is exchanged with the redirect URI it was given").toBe("docs");
+
+	await run({ action: "logout", server: "docs" });
+	const after = await run({ action: "login", server: "docs" });
+	expect(after.redirectUri).toBe("https://claw.example.ts.net/host/oauth/callback");
+	expect(new URL(after.signInUrl).searchParams.get("redirect_uri")).toBe("https://claw.example.ts.net/host/oauth/callback");
+	const moved = new URL((await fetch(after.signInUrl, { redirect: "manual" })).headers.get("location")!);
+	expect(moved.origin).toBe("https://claw.example.ts.net");
+	expect(await manager.completeSignIn(moved.searchParams)).toBe("docs");
+	expect(manager.status("docs")).toEqual({ status: "connected" });
+});
+
 it("a server with its own Authorization header does not sign in", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "pdc-oauth-"));
 	cleanup.push(() => rm(dir, { recursive: true, force: true }));
 	const config = join(dir, "mcp.json");
 	await writeFile(config, JSON.stringify({ mcpServers: { docs: { type: "http", url: "http://127.0.0.1:9/mcp", headers: { Authorization: "Bearer x" } } } }));
 	const secrets = new SecretStore(join(dir, "secrets.json"));
-	const manager = new McpManager({ source: fileSource(config), oauth: new McpOAuth({ redirectUrl: "http://h/host/oauth/callback", store: secrets }), connectTimeoutMs: 500, retryDelaysMs: [60_000] });
+	const manager = new McpManager({ source: fileSource(config), oauth: new McpOAuth({ redirectUrl: () => "http://h/host/oauth/callback", store: secrets }), connectTimeoutMs: 500, retryDelaysMs: [60_000] });
 	cleanup.push(() => manager.close());
 	await manager.load();
 	const tool = manager.extension().tools!.find((candidate) => candidate.name === "mcp")!;
@@ -131,7 +166,7 @@ it("a sign-in is not sent to another URL the server's name is given: the agent w
 	const entry = (url: string) => writeFile(config, JSON.stringify({ mcpServers: { docs: { type: "http", url } } }));
 	await entry(`${base}/mcp`);
 	const secrets = new SecretStore(join(dir, "secrets.json"));
-	const oauth = new McpOAuth({ redirectUrl: "http://127.0.0.1:4999/host/oauth/callback", store: secrets, secrets });
+	const oauth = new McpOAuth({ redirectUrl: () => "http://127.0.0.1:4999/host/oauth/callback", store: secrets, secrets });
 	const manager = new McpManager({ source: fileSource(config), secrets, oauth, connectTimeoutMs: 5000, retryDelaysMs: [60_000] });
 	cleanup.push(() => manager.close());
 	await manager.start();

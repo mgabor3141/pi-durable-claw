@@ -38,7 +38,7 @@ async function connected() {
 	const manager = new McpManager({
 		source: fileSource(config),
 		// OAuth is on, as in the harness: it is not for a server that sends its own Authorization header.
-		oauth: new McpOAuth({ redirectUrl: "http://127.0.0.1:4999/host/oauth/callback", store: new SecretStore(join(dir, "secrets.json")) }),
+		oauth: new McpOAuth({ redirectUrl: () => "http://127.0.0.1:4999/host/oauth/callback", store: new SecretStore(join(dir, "secrets.json")) }),
 		connectTimeoutMs: 5000,
 		retryDelaysMs: [60_000],
 		logger: { info: (message) => void logged.push(message), warn: (message) => void logged.push(message) },
@@ -192,7 +192,7 @@ async function withOAuth(options: { prepare?: (fake: FakeMcpServer["fake"]) => v
 	const config = join(dir, "mcp.json");
 	await writeFile(config, JSON.stringify({ mcpServers: { docs: { type: "http", url: `${server.base}/mcp`, ...(options.timeout === undefined ? {} : { timeout: options.timeout }) } } }));
 	const secrets = new SecretStore(join(dir, "secrets.json"));
-	const oauth = new McpOAuth({ redirectUrl: "http://127.0.0.1:4999/host/oauth/callback", store: secrets, secrets });
+	const oauth = new McpOAuth({ redirectUrl: () => "http://127.0.0.1:4999/host/oauth/callback", store: secrets, secrets });
 	const manager = new McpManager({ source: fileSource(config), secrets, oauth, connectTimeoutMs: 5000, retryDelaysMs: [60_000] });
 	cleanup.push(() => manager.close());
 	await manager.load();

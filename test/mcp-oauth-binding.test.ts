@@ -85,7 +85,7 @@ async function setup(options: { refreshTokens?: boolean } = {}) {
 	await entry(`${real.base}/mcp`);
 	const start = async () => {
 		const secrets = new SecretStore(join(dir, "secrets.json"));
-		const oauth = new McpOAuth({ redirectUrl: "http://127.0.0.1:4999/host/oauth/callback", store: secrets, secrets });
+		const oauth = new McpOAuth({ redirectUrl: () => "http://127.0.0.1:4999/host/oauth/callback", store: secrets, secrets });
 		const manager = new McpManager({ source: fileSource(config), secrets, oauth, connectTimeoutMs: 5000, retryDelaysMs: [60_000] });
 		cleanup.push(() => manager.close());
 		await manager.start();
