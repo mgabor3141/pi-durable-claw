@@ -5,7 +5,8 @@
 // substituted inside a tool's execution, after the call's arguments are recorded, so the record keeps the placeholder;
 // a shell command gets the secrets it names as environment variables instead; and every value that comes back in a
 // tool's output is scrubbed to its placeholder before the model or the record sees it. Scrubbing matches exact
-// values, so a transformed value (base64, a substring) passes, as GitHub Actions' masking does: it catches accidents.
+// values and their JSON-escaped form, so a value otherwise transformed (base64, a substring) passes, as GitHub Actions'
+// masking does: it catches accidents.
 import { chmodSync, closeSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -35,6 +36,8 @@ export class SecretStore {
 	readonly #path: string;
 	#secrets: Stored["secrets"] = {};
 	#oauth: NonNullable<Stored["oauth"]> = {};
+	/** What `#scrubbed` answers, until the next change: every chunk of a command's output asks for it. */
+	#scrubbedCache: [string, string][] | undefined;
 	readonly #listeners = new Set<() => void>();
 
 	constructor(path: string) {
@@ -181,6 +184,7 @@ export class SecretStore {
 
 	/** Each value `scrub` replaces, with what replaces it, the longest first. */
 	#scrubbed(): [string, string][] {
+		if (this.#scrubbedCache !== undefined) return this.#scrubbedCache;
 		const values: [string, string][] = Object.entries(this.#secrets).map(([name, entry]) => [entry.value, "${" + name + "}"]);
 		for (const [server, state] of Object.entries(this.#oauth)) {
 			const marker = `[${server} OAuth credential]`;
@@ -188,10 +192,18 @@ export class SecretStore {
 				if (value !== undefined) values.push([value, marker]);
 			}
 		}
-		return values.filter(([value]) => value.length >= MIN_SCRUB_LENGTH).sort(([a], [b]) => b.length - a.length);
+		// A value printed inside JSON (a file, an MCP result, a tool's JSON text) has its newlines, quotes and backslashes
+		// escaped: that form is replaced too.
+		const escaped = values.flatMap(([value, placeholder]): [string, string][] => {
+			const form = JSON.stringify(value).slice(1, -1);
+			return form === value ? [] : [[form, placeholder]];
+		});
+		this.#scrubbedCache = [...values, ...escaped].filter(([value]) => value.length >= MIN_SCRUB_LENGTH).sort(([a], [b]) => b.length - a.length);
+		return this.#scrubbedCache;
 	}
 
 	#write(notify = true): void {
+		this.#scrubbedCache = undefined;
 		const temporary = join(dirname(this.#path), `.secrets.${process.pid}.${Date.now()}.tmp`);
 		const fd = openSync(temporary, "wx", 0o600);
 		try {
@@ -306,28 +318,14 @@ export function withSecrets(tool: ToolRegistration, store: SecretStore, log: Log
 	} as ToolRegistration;
 }
 
-/** `text`, when it is JSON, parsed, scrubbed and written again (`undefined` when it is not JSON). */
-function scrubbedJson(text: string, store: SecretStore): string | undefined {
-	let value: JsonValue;
-	try {
-		value = JSON.parse(text) as JsonValue;
-	} catch {
-		return undefined;
-	}
-	return JSON.stringify(mapStrings(value, (string) => store.scrubMarkedCuts(string)));
-}
-
 /**
  * `result` with a saved secret's value as its placeholder, and the start of one cut short with "…" too
  * (`scrubMarkedCuts`). A text that is the JSON of the result's object, as the
- * bridge's tools write it (`JSON.stringify`), is written again from the scrubbed object: in the JSON a value with a
- * newline, a quote or a backslash is escaped, and the scrub would not find it there.
+ * bridge's tools write it (`JSON.stringify`), is written again from the scrubbed object, so the two say the same.
  */
 function scrubbedResult(result: ToolExecutionResult<JsonValue>, store: SecretStore): ToolExecutionResult<JsonValue> {
 	const scrubbed = mapStrings(result, (text) => store.scrubMarkedCuts(text));
-	if (result.output === undefined) return scrubbed;
-	// A refusal is its JSON text alone (`{ error }`), with no object to write it from: the text's own is parsed.
-	if (result.structuredOutput === undefined) return result.isError === true ? { ...scrubbed, output: result.output.map((block, index) => (block.type === "text" ? { ...block, text: scrubbedJson(block.text, store) ?? store.scrubMarkedCuts(block.text) } : scrubbed.output![index]!)) } : scrubbed;
+	if (result.structuredOutput === undefined || result.output === undefined) return scrubbed;
 	const json = JSON.stringify(result.structuredOutput);
 	const text = JSON.stringify(scrubbed.structuredOutput);
 	return { ...scrubbed, output: result.output.map((block, index) => (block.type === "text" && block.text === json ? { ...block, text } : scrubbed.output![index]!)) };

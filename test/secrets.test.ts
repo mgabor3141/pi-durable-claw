@@ -459,3 +459,38 @@ it("schedule_task gives a saved secret's value back as its name in what it retur
 	expect(result.output[0]!.text).toBe(JSON.stringify({ task: { prompt: "use ${GITHUB_TOKEN}" } }));
 	expect(seen).toEqual([{ prompt: "use ghp_0123456789abcdef", schedule: { type: "webhook", signature: { secret: "ghp_0123456789abcdef" } } }]);
 });
+
+it("a value printed inside JSON, with its newlines, quotes and backslashes escaped, is scrubbed too: in a result, across streamed chunks, at a cut", async () => {
+	const { secrets } = await store();
+	const pem = "-----BEGIN KEY-----\nMIIEabc\"def\\ghi\n-----END KEY-----";
+	await secrets.save("PEM", pem);
+	const json = JSON.stringify({ private_key: pem });
+	// A tool's text that holds JSON (an MCP result, a file read): the value only in its escaped form.
+	const tool = {
+		name: "web_fetch",
+		description: "returns a JSON text",
+		parameters: object({}),
+		async execute() {
+			return { output: [{ type: "text", text: json }] };
+		},
+	} as unknown as ToolRegistration;
+	const result = (await withSecrets(tool, secrets, log).execute({} as never, api([]), {} as never)) as { output: { text: string }[] };
+	expect(result.output[0]!.text).toBe('{"private_key":"${PEM}"}');
+	// `cat` of the file, its output split inside the escaped value.
+	const streamed: string[] = [];
+	const cat = {
+		name: "bash",
+		description: "streams a JSON file",
+		parameters: object({}),
+		async execute(_args: unknown, api: { output(chunk: string): void; retainedOutput(): { text: string } }) {
+			api.output(json.slice(0, 30));
+			api.output(json.slice(30));
+			return { structuredOutput: { output: api.retainedOutput().text } };
+		},
+	} as unknown as ToolRegistration;
+	const streaming = { conversationId: 7, output: (chunk: string) => void streamed.push(chunk), retainedOutput: () => ({ text: streamed.join(""), truncated: false }) };
+	await withSecrets(cat, secrets, log).execute({ command: "cat key.json" } as never, streaming as never, {} as never);
+	expect(streamed.join("")).toBe('{"private_key":"${PEM}"}');
+	// A JSON text cut inside the escaped value.
+	expect(secrets.scrubCut(json.slice(0, 40))).toBe('{"private_key":"${PEM}');
+});
