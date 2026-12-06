@@ -939,14 +939,16 @@ notification held`, `user notification not needed`, `a user notification was not
 
 T3 warns in its sidebar when the machine its agents work on runs out of room: "claw is low on memory". Here that
 machine is the workspace container, and the harness reads its limits every 5 seconds while a T3 app is open: the
-memory left under the container's memory limit (page cache counted as free) and the processes left under its process
-limit, from its cgroup (`/sys/fs/cgroup/memory.max`, `memory.current`, `memory.stat`, `pids.max`, `pids.current`).
-A container that has used up its processes starts nothing, a shell included, so that counts as memory too: T3 has no
-warning of its own for it, and its memory warning's advice fits ("Stopping the largest agent helps the rest."). The
-warning comes below 10% of the memory left, or 5% of the processes, and goes above 12.5% and 6.25% (T3's thresholds:
-its line for memory that is short, its rule for disk space). A container without a limit is never warned of. CPU,
-disk waits and disk space are not read, and no thread is named as the largest. A workspace whose cgroup cannot be
-read is logged once (`host pressure: cannot read`).
+memory left under the container's memory limit and the processes left under its process limit, from its cgroup
+(`/sys/fs/cgroup/memory.max`, `memory.current`, `memory.stat`, `pids.max`, `pids.current`). Page cache counts as
+free, as the kernel drops it before memory runs out; shared memory (`tmpfs`) does not. A container that has used up
+its processes starts nothing, a shell included, so that counts as memory too: T3 has no warning of its own for it, and
+its memory warning's advice fits ("Stopping the largest agent helps the rest."). The warning comes below 5% of the
+processes left, and goes above 6.25%: T3's rule for disk space. For memory it comes below 10% left and goes above
+12.5% (T3 shows only that level; the one below it starts at 15%). Those memory lines are claw's choice: T3 grades
+memory by how long work stalls waiting for it, which this container does not report. A container without a limit is
+never warned of. CPU, disk waits and disk space are not read, and no thread is named as the largest. A workspace
+whose cgroup cannot be read is logged once (`host pressure: cannot read`).
 
 ## When it feels slow
 
