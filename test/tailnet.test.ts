@@ -167,3 +167,32 @@ it("tries the program again when it could not be started", { timeout: 20_000 }, 
 	await symlink(process.execPath, program);
 	await until(async () => (await readFile(`${control}.runs`, "utf8").catch(() => "")) !== "", 8_000);
 });
+
+// Some failed starts throw from spawn instead (ENOMEM; here a path Node refuses): the host does not crash, and the
+// program is tried again the same way.
+it("tries the program again when starting it threw", { timeout: 20_000 }, async () => {
+	const root = await mkdtemp(join(tmpdir(), "claw-tailnet-"));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const script = join(root, "stand-in.cjs");
+	const control = join(root, "plan.json");
+	await writeFile(script, STAND_IN);
+	await writeFile(control, JSON.stringify({ lines: [RUNNING] }));
+	const command = [join(root, "no\0such"), script, control];
+	const warnings: string[] = [];
+	const tailnet = new Tailnet({
+		root,
+		hostname: "claw",
+		allow: [],
+		port: 3775,
+		workspace: { host: "workspace", port: 22, user: "agent", sshDir: "/data/ssh", hostKeyAlias: "claw-workspace" },
+		command,
+		log: { info: () => undefined, warn: (message) => void warnings.push(message) },
+		pollMs: 50,
+	});
+	cleanups.unshift(() => tailnet.close());
+	writeRemoteEnabled(root, true);
+	tailnet.start();
+	await until(() => warnings.includes("remote access: claw-tailnet did not start"));
+	command[0] = process.execPath;
+	await until(async () => (await readFile(`${control}.runs`, "utf8").catch(() => "")) !== "", 8_000);
+});

@@ -176,9 +176,7 @@ export class Tailnet implements RemoteAccess {
 		];
 		const startedAt = Date.now();
 		this.#spawnedAt = startedAt;
-		const child = spawn(command[0]!, args, { stdio: ["ignore", "pipe", "pipe"] });
-		this.#child = child;
-		for (const stream of [child.stdout!, child.stderr!]) createInterface({ input: stream }).on("line", (line) => log.info(`tailnet: ${line}`));
+		let child: ChildProcess | undefined;
 		const ended = (code: number | null, signal: NodeJS.Signals | null) => {
 			if (this.#child === child) this.#child = undefined;
 			this.#setStatus(undefined);
@@ -192,11 +190,22 @@ export class Tailnet implements RemoteAccess {
 			}, this.#backoffMs);
 			this.#backoffMs = Math.min(this.#backoffMs * 2, BACKOFF_MAX_MS);
 		};
+		try {
+			child = spawn(command[0]!, args, { stdio: ["ignore", "pipe", "pipe"] });
+		} catch (error) {
+			// Some failures throw instead of emitting "error" (ENOMEM): tried again the same way, not a crash of the host.
+			log.warn("remote access: claw-tailnet did not start", { error: (error as Error).message });
+			ended(null, null);
+			return;
+		}
+		this.#child = child;
+		// No output streams when Node gave up before making them (EMFILE, ENFILE): its "error" follows.
+		for (const stream of [child.stdout, child.stderr]) if (stream !== null) createInterface({ input: stream }).on("line", (line) => log.info(`tailnet: ${line}`));
 		child.once("error", (error) => {
 			log.warn("remote access: claw-tailnet did not start", { error: error.message });
 			// A program that could not be started (not there yet, or EAGAIN when the processes run out) never emits "exit":
 			// it is tried again the same way.
-			if (child.pid === undefined) ended(null, null);
+			if (child?.pid === undefined) ended(null, null);
 		});
 		child.once("exit", ended);
 	}
