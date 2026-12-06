@@ -477,7 +477,8 @@ function launcherCommand(config: LauncherConfig): string[] {
  * and Node's SQLite warns that it is experimental.
  */
 function unreadableData(config: LauncherConfig, id: string): string | undefined {
-	const store = join(config.root, "durable.db");
+	// Resolved here: the child runs in the version's directory, and a relative data dir is relative to the launcher's.
+	const store = resolve(config.root, "durable.db");
 	if (!existsSync(store)) return undefined;
 	const script = `
 		import { CURRENT_SQLITE_SCHEMA_VERSION } from "@earendil-works/pi-durable/storage/sqlite";

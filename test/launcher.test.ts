@@ -7,7 +7,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
 import { archiveCommit, check, describe, install, type LauncherConfig, nodeIsEnough, readState, rollback, stage, supervise, update } from "../launcher/launcher.ts";
@@ -196,6 +196,8 @@ it("rollback refuses to go back to a version that cannot read the database as th
 		`version ${one} cannot read the data as it is now: its database (durable.db) is at schema 3, and version ${one} reads schema 2 at most. Nothing was changed: version ${two} keeps running. Going back needs the copy of the data from before the last update, in ${join(t.app, "data-before-update")}, and loses what was written since.`,
 	);
 	expect(readState(t.app)).toEqual(state);
+	// A data dir given relative to the launcher's working directory, not the version's.
+	expect(() => rollback({ ...t.config(), root: relative(process.cwd(), t.root) })).toThrow(`version ${one} cannot read the data as it is now: its database (durable.db) is at schema 3`);
 
 	// A version that cannot say which schema it reads is not gone back to either.
 	rmSync(join(t.app, "versions", one, "node_modules"), { recursive: true });
