@@ -14,7 +14,8 @@ import (
 // Relay is the SSH server on the tailnet's port 22. Who may log in is the tailnet's answer (the Gate), so the client
 // needs no key: the "none" method succeeds, as any user name, and every session lands in the workspace as its one user.
 // Behind it the relay opens its own SSH connection to the workspace with the harness's key and passes everything
-// through unchanged: sessions, exec, subsystems (sftp), port forwarding both ways, and global requests.
+// through unchanged: sessions, exec, subsystems (sftp), port forwarding both ways, and global requests. Not an agent's
+// forwarding (forwardRequests).
 type Relay struct {
 	Gate     *Gate
 	HostKey  ssh.Signer
@@ -191,6 +192,14 @@ func pipe(dst, src ssh.Channel) <-chan struct{} {
 // side closes, the other is closed after its data is through (`sent`) and after the answers owed to it (`owedTo`).
 func forwardRequests(reqs <-chan *ssh.Request, to ssh.Channel, owedBack *owed, sent <-chan struct{}, owedTo *owed) {
 	for req := range reqs {
+		// The workspace's sshd refuses it too: a forwarded agent's socket would belong to the user every command of the
+		// model runs as, and the model could sign with the owner's keys.
+		if req.Type == "auth-agent-req@openssh.com" {
+			if req.WantReply {
+				_ = req.Reply(false, nil)
+			}
+			continue
+		}
 		if req.WantReply {
 			owedBack.add(1)
 		}

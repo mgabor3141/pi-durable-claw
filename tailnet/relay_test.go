@@ -93,6 +93,11 @@ func session(incoming ssh.NewChannel) {
 	}
 	defer channel.Close()
 	for req := range reqs {
+		// As OpenSSH's default (AllowAgentForwarding yes): the relay must refuse it before it gets here.
+		if req.Type == "auth-agent-req@openssh.com" {
+			_ = req.Reply(true, nil)
+			continue
+		}
 		if req.Type != "exec" {
 			_ = req.Reply(false, nil)
 			continue
@@ -268,6 +273,29 @@ func TestRelayForwardsPortsAndGlobalRequests(t *testing.T) {
 	}
 	if _, err := client.Dial("tcp", "127.0.0.1:1"); err == nil {
 		t.Fatal("a refused forward must be refused here too")
+	}
+}
+
+func TestRelayRefusesAgentForwarding(t *testing.T) {
+	fixture := startRelay(t, Peer{Login: "owner@example.com"}, same)
+	client, err := dial(t, fixture, "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	ok, err := session.SendRequest("auth-agent-req@openssh.com", true, nil)
+	if err != nil || ok {
+		t.Fatalf("agent forwarding: %v %v", ok, err)
+	}
+	// The session goes on: a client that asks for forwarding (ssh -A) still runs its command.
+	out, _ := session.Output("echo still here")
+	if string(out) != "still here\n" {
+		t.Fatalf("after the refusal: %q", out)
 	}
 }
 
