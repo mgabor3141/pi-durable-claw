@@ -350,13 +350,19 @@ function withResultsScrubbed(tool: ToolRegistration, store: SecretStore): ToolRe
 	} as ToolRegistration;
 }
 
-/** `result` with each text the bridge cut short (`{ text, truncated: true }`, as `t3_queue` gives a queued message)
- * scrubbed as one (`SecretStore.scrubCut`), in its object and in a text that is the object's JSON. */
+/** `thread_list` gives a thread's last message as its first 200 characters, with nothing to say it was cut (the
+ * bridge's `orchestration.ts`): one that long may end inside a value. */
+const LAST_MESSAGE_LENGTH = 200;
+
+/** `result` with each text the bridge cut short (`{ text, truncated: true }`, as `t3_queue` gives a queued message, and
+ * a `lastMessage` of LAST_MESSAGE_LENGTH) scrubbed as one (`SecretStore.scrubCut`), in its object and in a text that is
+ * the object's JSON. */
 function cutEndsScrubbed(result: ToolExecutionResult<JsonValue>, store: SecretStore): ToolExecutionResult<JsonValue> {
 	const cut = (value: JsonValue): JsonValue => {
 		if (Array.isArray(value)) return value.map(cut);
 		if (value === null || typeof value !== "object") return value;
 		const object = Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cut(item!)]));
+		if (typeof object.lastMessage === "string" && object.lastMessage.length === LAST_MESSAGE_LENGTH) object.lastMessage = store.scrubCut(object.lastMessage);
 		return object.truncated === true && typeof object.text === "string" ? { ...object, text: store.scrubCut(object.text) } : object;
 	};
 	if (result.structuredOutput === undefined) return result;

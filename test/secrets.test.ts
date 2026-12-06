@@ -313,3 +313,32 @@ it("a multi-line value in a thread tool's JSON result is scrubbed in its text to
 		expect(result.output[0]!.text, tool.name).toBe(JSON.stringify({ matches: [{ snippet: "the key: ${PEM}" }] }));
 	}
 });
+
+it("thread_list's last message cut at 200 characters inside a saved secret's value gives the start of it back as its name too", async () => {
+	const { secrets } = await store();
+	// The bridge gives a thread's last message as its first 200 characters, with nothing to say it was cut
+	// (orchestration.ts). One of 200 characters may end inside a value; a shorter one is whole.
+	const threads = [
+		{ threadId: "t-1", lastMessage: `${"x".repeat(190)}ghp_012345` },
+		{ threadId: "t-2", lastMessage: `${"x".repeat(191)}ghp_0123` },
+		{ threadId: "t-3", lastMessage: null },
+	];
+	const list = {
+		name: "thread_list",
+		description: "answers as the bridge does",
+		parameters: object({}),
+		async execute() {
+			return { output: [{ type: "text", text: JSON.stringify({ threads }) }], structuredOutput: { threads } };
+		},
+	} as unknown as ToolRegistration;
+	const result = (await withThreadSecrets([list], secrets, log)[0]!.execute({} as never, api([]), {} as never)) as { output: { text: string }[]; structuredOutput: unknown };
+	const scrubbed = {
+		threads: [
+			{ threadId: "t-1", lastMessage: `${"x".repeat(190)}\${GITHUB_TOKEN}` },
+			{ threadId: "t-2", lastMessage: `${"x".repeat(191)}ghp_0123` },
+			{ threadId: "t-3", lastMessage: null },
+		],
+	};
+	expect(result.structuredOutput).toEqual(scrubbed);
+	expect(result.output[0]!.text).toBe(JSON.stringify(scrubbed));
+});
