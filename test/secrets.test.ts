@@ -439,3 +439,23 @@ it("finds the longest start of a value a text ends with, at every length, and fa
 		expect(performance.now() - started, `${count} chunks of ${JSON.stringify(chunk.slice(0, 3))}`).toBeLessThan(bound);
 	}
 });
+
+it("schedule_task gives a saved secret's value back as its name in what it returns, and still takes a signing secret by name", async () => {
+	const { secrets } = await store();
+	const seen: unknown[] = [];
+	const tool = {
+		name: "schedule_task",
+		description: "answers as the bridge does",
+		parameters: object({}),
+		async execute(args: { prompt: string }) {
+			seen.push(args);
+			const value = { task: { prompt: args.prompt } };
+			return { output: [{ type: "text", text: JSON.stringify(value) }], structuredOutput: value };
+		},
+	} as unknown as ToolRegistration;
+	const args = { prompt: "use ghp_0123456789abcdef", schedule: { type: "webhook", signature: { secret: "${GITHUB_TOKEN}" } } };
+	const result = (await withThreadSecrets([tool], secrets, log)[0]!.execute(args as never, api([]), {} as never)) as { output: { text: string }[]; structuredOutput: unknown };
+	expect(result.structuredOutput).toEqual({ task: { prompt: "use ${GITHUB_TOKEN}" } });
+	expect(result.output[0]!.text).toBe(JSON.stringify({ task: { prompt: "use ${GITHUB_TOKEN}" } }));
+	expect(seen).toEqual([{ prompt: "use ghp_0123456789abcdef", schedule: { type: "webhook", signature: { secret: "ghp_0123456789abcdef" } } }]);
+});

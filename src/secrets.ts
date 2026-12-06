@@ -395,12 +395,13 @@ function cutEndsScrubbed(result: ToolExecutionResult<JsonValue>, store: SecretSt
 
 /** The bridge's thread tools with the harness's secrets: `schedule_task` takes a webhook's signing secret by name
  * (`withSigningSecret`), the reading tools give a saved secret's value back as its placeholder (`withSecretsKeptOut`),
- * and every other tool does in what it returns (`withResultsScrubbed`): a report, a list's last message, a queued
- * message, a question card, a task's prompt, a project's script, a title, and whatever a later bridge adds. Their
+ * and every other tool, `schedule_task` included, does in what it returns (`withResultsScrubbed`): a report, a list's
+ * last message, a queued message, a question card, a task's prompt, a project's script, a title, and whatever a later
+ * bridge adds. Their
  * arguments go through as written: a prompt, an edit or an answer is the agent's to word, and a value in it is what the
  * agent meant to send. */
 export function withThreadSecrets(tools: readonly ToolRegistration[], store: SecretStore, log: Logger): ToolRegistration[] {
-	return tools.map((tool) => (tool.name === "schedule_task" ? withSigningSecret(tool, store, log) : THREAD_READS.has(tool.name) ? withSecretsKeptOut(tool, store) : withResultsScrubbed(tool, store)));
+	return tools.map((tool) => (tool.name === "schedule_task" ? withResultsScrubbed(withSigningSecret(tool, store, log), store) : THREAD_READS.has(tool.name) ? withSecretsKeptOut(tool, store) : withResultsScrubbed(tool, store)));
 }
 
 /** What `secrets` answers, by action, as its text and as the value a script gets. */
