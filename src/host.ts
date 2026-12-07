@@ -315,8 +315,7 @@ async function main(): Promise<void> {
 	// `schedule_task` takes a webhook's signing secret as `${NAME}`, so the value is not written into the conversation;
 	// `thread_search`, `thread_read` and `thread_log` give a saved secret's value back as `${NAME}` (and take one so), and
 	// every other tool does in what it returns. The start of a value at a cut is given back so too where the bridge marks
-	// the cut: "…", a queued message's `truncated`, a `lastMessage` of 200 characters (`withThreadSecrets`). `thread_log`
-	// comes with a newer bridge: until then the name matches nothing.
+	// the cut: "…", a queued message's `truncated`, a `lastMessage` of 200 characters (`withThreadSecrets`).
 	const threadTools = t3.threadTools({ callers: ["tools"] });
 	for (const extension of threadToolExtensions({ ...threadTools, tools: withThreadSecrets(threadTools.tools ?? [], secrets, log) })) toolRegistry?.install(extension);
 	// T3's inline HTML for scripts: `html_render` shows a page in the caller's thread, kept in /home/agent/attachments;
