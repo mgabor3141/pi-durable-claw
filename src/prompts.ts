@@ -204,7 +204,7 @@ export const SSH_PARAMETERS = {
 } as const;
 
 export const MCP_TOOL_DESCRIPTION =
-	"Check and sign in to your MCP servers, which you configure in ~/.mcp.json (Claude Code's format, HTTP servers only); scripts find their tools with searchTools(). status: call it after editing ~/.mcp.json. login: sign the harness in to a server that uses OAuth (one without an Authorization header); answers a sign-in link; give it to the user (or open it in the browser panel). It answers signedIn instead when the stored sign-in could be renewed without one. When they approve, the browser returns to this harness and the server connects by itself. If their browser cannot reach the harness, ask them to paste the URL it ended on, and pass it as complete's redirectUrl. Tokens are kept and refreshed by the harness, never shown.";
+	"Check and sign in to your MCP servers, which you configure in ~/.mcp.json (Claude Code's format, HTTP servers only); scripts find their tools with searchTools(). status: call it after editing ~/.mcp.json. login: sign the harness in to a server that uses OAuth (one without an Authorization header); answers a sign-in link; give it to the user. It answers signedIn instead when the stored sign-in could be renewed without one. When they approve, the browser returns to this harness, which shows them the server's entry; once they finish there, the server connects by itself. If their browser cannot reach the harness, ask them to paste the URL it ended on, and pass it as complete's redirectUrl. Tokens are kept and refreshed by the harness, never shown.";
 export const MCP_PARAMETERS = {
 	server: "The server's name in ~/.mcp.json (login, logout)",
 	redirectUrl: "The URL the user's browser ended on (complete)",
