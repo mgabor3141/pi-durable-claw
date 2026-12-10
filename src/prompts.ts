@@ -14,139 +14,31 @@ import type { Skill } from "./skills.ts";
 /* Compaction                                                                 */
 /* -------------------------------------------------------------------------- */
 
-export const COMPACTION_SYSTEM_PROMPT = `You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.
+/* Compaction: the DeepSeek harness's instruction (`packages/compaction/compaction-basic/src/summarizer.ts` in
+ * deepseek-ai/deepseek-harness), verbatim but for one word: their `<compacted-summary>` block is pi-durable's `<summary>`
+ * wrapper here, so the merge line names that instead. One instruction covers the first summary and every update: the
+ * previous summary is the conversation's head message, and the last line says to merge it. */
 
-Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary.`;
+export const COMPACTION_PROMPT = `You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
 
-export const COMPACTION_SUMMARY_PROMPT = `The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
+Include:
+- Current progress and key decisions made
+- Important context, constraints, or user preferences
+- What remains to be done (clear next steps)
+- Any critical data, examples, or references needed to continue
 
-Use this EXACT format:
+Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
 
-## Goal
-[What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]
-
-## Constraints & Preferences
-- [Any constraints, preferences, or requirements mentioned by user]
-- [Or "(none)" if none were mentioned]
-
-## Progress
-### Done
-- [x] [Completed tasks/changes]
-
-### In Progress
-- [ ] [Current work]
-
-### Blocked
-- [Issues preventing progress, if any]
-
-## Key Decisions
-- **[Decision]**: [Brief rationale]
-
-## Next Steps
-1. [Ordered list of what should happen next]
-
-## Critical Context
-- [Any data, examples, or references needed to continue]
-- [Relevant files]
-- [Or "(none)" if not applicable]
-
-Keep each section concise. Preserve exact file paths, function names, and error messages.`;
-
-export const COMPACTION_UPDATE_PROMPT = `The messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.
-
-Update the existing structured summary with new information. RULES:
-- PRESERVE all existing information from the previous summary
-- ADD new progress, decisions, and context from the new messages
-- UPDATE the Progress section: move items from "In Progress" to "Done" when completed
-- UPDATE "Next Steps" based on what was accomplished
-- PRESERVE exact file paths, function names, and error messages
-- If something is no longer relevant, you may remove it
-
-Use this EXACT format:
-
-## Goal
-[Preserve existing goals, add new ones if the task expanded]
-
-## Constraints & Preferences
-- [Preserve existing, add new ones discovered]
-
-## Progress
-### Done
-- [x] [Include previously done items AND newly completed items]
-
-### In Progress
-- [ ] [Current work - update based on progress]
-
-### Blocked
-- [Current blockers - remove if resolved]
-
-## Key Decisions
-- **[Decision]**: [Brief rationale] (preserve all previous, add new)
-
-## Next Steps
-1. [Update based on current state]
-
-## Critical Context
-- [Preserve important context, add new if needed]
-- [Relevant files]
-
-Keep each section concise. Preserve exact file paths, function names, and error messages.`;
-
-export const COMPACTION_TURN_PREFIX_PROMPT = `The messages above are earlier context from an ongoing conversation. Later messages are stored separately and do not need to be reconstructed.
-
-Create a concise checkpoint of the user's request and the progress shown above. This checkpoint will be placed before the later messages so the conversation can continue with the necessary context.
-
-## Original Request
-[What did the user ask for?]
-
-## Progress So Far
-- [Key decisions and work completed in these messages]
-
-## Context Needed to Continue
-- [Information from these messages needed to understand the later work]
-
-Only summarize information explicitly present above. Do not infer or recreate later messages.`;
-
-const COMPACTION_FORMAT = COMPACTION_SUMMARY_PROMPT.slice(COMPACTION_SUMMARY_PROMPT.indexOf("Use this EXACT format:"));
-
-/**
- * The summary asked for at the end of the conversation itself (`compaction.ts`): the request is the agent's own, with
- * its system prompt, tools and history, so the provider reads all of it from its prompt cache, and this is the one new
- * message. It therefore has to say what the summarizer's own system prompt said before: stop working, write the summary.
- */
-export const COMPACTION_INLINE_PROMPT = `Stop here. Do not continue the task, do not answer the messages above, and do not call any tool.
-
-This conversation is about to be compacted: what is above this message is replaced by the summary you write now, and the work goes on from that summary alone (only the most recent messages stay beside it). Write a structured context checkpoint summary of everything above, for the model that continues. If the conversation starts with an earlier summary, keep everything from it that still matters and bring it up to date: move finished items to "Done", update "Next Steps".
-
-Your whole answer is the summary and nothing else.
-
-${COMPACTION_FORMAT}`;
-
-/** A tool call the model made instead of writing the summary is answered with this, and it is asked once more. */
-export const COMPACTION_TOOL_REFUSED = "Not run: tools are not available while the conversation is being compacted. Write the summary now, as asked.";
-
-export const COMPACTION_SUMMARY_PREFIX =
-	"The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
-
-export const COMPACTION_NO_HISTORY = "No prior history.";
+- Output only the checkpoint text: do not call any tool.
+- If the conversation contains an earlier <summary> block, preserve facts that are still true and merge newer information into this summary instead of copying it forward.`;
 
 export function withCompactionFocus(prompt: string, instructions: string | undefined): string {
 	return instructions === undefined ? prompt : `${prompt}\n\nAdditional focus: ${instructions}`;
 }
 
-export function compactionPrompt(conversation: string, previous: string | undefined, prompt: string): string {
-	const prior = previous === undefined ? "" : `<previous-summary>\n${previous}\n</previous-summary>\n\n`;
-	return `<conversation>\n${conversation}\n</conversation>\n\n${prior}${prompt}`;
+export function compactionPrompt(conversation: string, prompt: string): string {
+	return `<conversation>\n${conversation}\n</conversation>\n\n${prompt}`;
 }
-
-export function compactionTurnPrefixPrompt(conversation: string, prompt: string): string {
-	return `# Conversation\n${conversation}\n\n# Instructions\n${prompt}`;
-}
-
-export function splitTurnSummary(history: string, prefix: string): string {
-	return `${history}\n\n---\n\n**Turn Context (split turn):**\n\n${prefix}`;
-}
-
 /* -------------------------------------------------------------------------- */
 /* System prompt                                                              */
 /* -------------------------------------------------------------------------- */
