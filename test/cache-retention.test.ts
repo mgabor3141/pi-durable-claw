@@ -34,7 +34,7 @@ it("a person's thread is cached for an hour, another for pi's default, and a sum
 	const long = "x".repeat(60_000);
 	const step = (context: TranscriptContext, options: SimpleStreamOptions | undefined): AssistantMessage => {
 		const text = JSON.stringify(context.messages.at(-1));
-		const summary = text.includes("about to be compacted");
+		const summary = text.includes("CONTEXT CHECKPOINT COMPACTION");
 		sent.push({ session: options?.sessionId, retention: options?.cacheRetention, summary, text });
 		return fauxAssistantMessage(summary ? "## Goal\nsummarized" : "answer" + long);
 	};

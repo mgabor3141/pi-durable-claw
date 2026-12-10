@@ -1,23 +1,10 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { AssistantMessage, Message, ModelThinkingLevel, SimpleStreamOptions, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, ModelThinkingLevel, SimpleStreamOptions, Usage } from "@earendil-works/pi-ai";
 import { estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { serializeConversation } from "@earendil-works/pi-coding-agent";
 import { askMessage, requestMessages, requestPayload } from "./on-conversation.ts";
 import { answeredOf, cacheHolds, sentOf } from "./prompt-cache.ts";
-import {
-	COMPACTION_INLINE_PROMPT,
-	COMPACTION_NO_HISTORY,
-	COMPACTION_SUMMARY_PREFIX,
-	COMPACTION_SUMMARY_PROMPT,
-	COMPACTION_SYSTEM_PROMPT,
-	COMPACTION_TOOL_REFUSED,
-	COMPACTION_TURN_PREFIX_PROMPT,
-	COMPACTION_UPDATE_PROMPT,
-	compactionPrompt,
-	compactionTurnPrefixPrompt,
-	splitTurnSummary,
-	withCompactionFocus,
-} from "./prompts.ts";
+import { COMPACTION_PROMPT, compactionPrompt, withCompactionFocus } from "./prompts.ts";
 import {
 	CompactionTask,
 	LiveDoc,
@@ -39,20 +26,19 @@ import {
 /**
  * The summary of a compaction, written two ways.
  *
- * On the conversation (`summarizeOnConversation`): the request the agent itself would send next (its system prompt,
- * tools and history, through the same request hooks and with the same options) with one more message that asks for
- * the summary (`on-conversation.ts`: a system message where the model takes one there). A provider's prompt cache matches a request's start byte for byte, so this request reads the whole
- * conversation from the cache the agent's own requests wrote, at a tenth of the input price on Anthropic, where a
- * request of its own (another system prompt, the conversation as text) pays for every token again. Claude Code,
- * opencode and Codex summarize this way. pi 1.5 carries the prompt and the tools in the transcript's system messages,
- * so the conversation's context is the whole request; nothing of it is rebuilt here.
+ * On the conversation (`summarizeOnConversation`): the conversation's own request prefix up to the compaction cut (its
+ * system prompt, tools and messages, through the same request hooks and with the same options), with the DeepSeek
+ * harness's instruction as one more user message. A provider's prompt cache matches a request's start byte for byte, so
+ * this reads that prefix from the cache the agent's own requests wrote, at a tenth of the input price on Anthropic,
+ * where a request of its own (another system prompt, the conversation as text) pays for every token again. Claude Code,
+ * opencode and Codex summarize this way. Only the span that is replaced is in the request: the kept tail stays
+ * verbatim beside the summary, and describing it twice is what the DeepSeek harness's shape avoids.
  *
- * From a transcript (`summarize`): pi's compaction prompt, copied from the coding agent, over the conversation
- * serialized as text, with an update prompt when a previous summary exists and a split-turn prefix summary. It is what
- * is left when the first way cannot work: the context is already too long for the model (an `overflow` compaction, or a
- * request the provider refuses), the model would not write a summary, or the first way would cost more
- * (`cheaperFromTranscript`: the cache has expired, so the whole conversation would be written to it again for one
- * request). All prompt text lives in `prompts.ts`.
+ * From a transcript (`summarize`): the same instruction over the span serialized as text. It is what is left when the
+ * first way cannot work: the context is already too long for the model (an `overflow` compaction, or a request the
+ * provider refuses), the model would not write a summary, or the first way would cost more (`cheaperFromTranscript`:
+ * the cache has expired, so the span would be written to it again for one request). All prompt text lives in
+ * `prompts.ts`.
  */
 
 /** A compaction hook's `api` is its task's runtime; these are the parts of it used here. */
@@ -95,8 +81,9 @@ function statedWait(response: AssistantMessage): ProviderWaitError | undefined {
 	return error !== undefined && /Server requested \d+s retry delay/u.test(error) ? new ProviderWaitError(error) : undefined;
 }
 
-/** A summary may take this many requests: the model is asked again after a tool call it made instead. */
-const SUMMARY_REQUESTS = 3;
+/** One request. An answer past this is a runaway, not a summary: measured summaries are 1.5-2.8k tokens, and
+ * DeepSeek's own default cap is 65,536. */
+const SUMMARY_MAX_TOKENS = 100_000;
 
 type SummaryRequest = {
 	readonly api: HookApi;
@@ -119,42 +106,6 @@ function messageText(message: Message | undefined): string {
 	if (message?.role !== "user") return "";
 	if (typeof message.content === "string") return message.content;
 	return message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
-}
-
-/** Strip legacy file tags from a previous summary; new summaries name their own relevant files. */
-function prose(summary: string): string {
-	return summary
-		.replace(/\n\n<read-files>[\s\S]*?<\/modified-files>/g, "")
-		.replace(/\n\n<read-files>[\s\S]*?<\/read-files>/g, "")
-		.replace(/\n\n<modified-files>[\s\S]*?<\/modified-files>/g, "")
-		.trim();
-}
-
-function promptFor(messages: readonly Message[], prior: string | undefined, instructions: string | undefined): string {
-	const prompt = withCompactionFocus(prior === undefined ? COMPACTION_SUMMARY_PROMPT : COMPACTION_UPDATE_PROMPT, instructions);
-	return compactionPrompt(serializeConversation([...messages]), prior, prompt);
-}
-
-function turnPrefixPrompt(messages: readonly Message[], instructions: string | undefined): string {
-	return compactionTurnPrefixPrompt(serializeConversation([...messages]), withCompactionFocus(COMPACTION_TURN_PREFIX_PROMPT, instructions));
-}
-
-function lastUserIndex(messages: readonly Message[]): number {
-	for (let index = messages.length - 1; index >= 0; index--) {
-		if (messages[index]?.role === "user") return index;
-	}
-	return -1;
-}
-
-/** A cut after a non-user entry is inside a user turn, as in the coding agent's split-turn path. */
-async function isSplitTurn(compaction: Parameters<CompactionHooks["beforeCompact"]>[0], api: CompactionRuntime, context: Context): Promise<boolean> {
-	try {
-		const firstKept = await api.entry(compaction.firstKept, context);
-		const role = firstKept?.model?.at(0)?.role;
-		return role !== undefined && role !== "user";
-	} catch {
-		return false;
-	}
 }
 
 async function summaryModel(api: CompactionRuntime, context: Context): Promise<{ model: NonNullable<ReturnType<HookApi["models"]["getModel"]>>; thinkingLevel?: ModelThinkingLevel } | undefined> {
@@ -208,17 +159,13 @@ async function recordUsage(request: SummaryRequest, response: AssistantMessage):
 async function complete(request: SummaryRequest, prompt: string): Promise<string | undefined> {
 	const options: SimpleStreamOptions = {
 		cacheRetention: "none",
+		maxTokens: SUMMARY_MAX_TOKENS,
 		signal: request.context.abortSignal,
 		...(request.thinkingLevel === undefined || request.thinkingLevel === "off" ? {} : { reasoning: request.thinkingLevel }),
 	};
 	const response = await request.api.models.completeSimple(
 		request.model,
-		{
-			messages: [
-				{ role: "system", content: COMPACTION_SYSTEM_PROMPT, timestamp: Date.now() },
-				{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() },
-			],
-		},
+		{ messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }] },
 		options,
 	);
 	const wait = statedWait(response);
@@ -226,18 +173,6 @@ async function complete(request: SummaryRequest, prompt: string): Promise<string
 	const text = textOf(response);
 	if (text !== undefined) await recordUsage(request, response);
 	return text;
-}
-
-/** Strip a previous summary's head message before serialization: it is passed as `<previous-summary>` instead. */
-function withoutHeadSummary(messages: readonly Message[], previous: string | undefined): readonly Message[] {
-	if (previous === undefined || messages.length === 0) return messages;
-	const first = messages[0];
-	if (first?.role !== "user") return messages;
-	const text =
-		typeof first.content === "string"
-			? first.content
-			: first.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
-	return text.startsWith(COMPACTION_SUMMARY_PREFIX) ? messages.slice(1) : messages;
 }
 
 async function summarize(
@@ -248,36 +183,15 @@ async function summarize(
 	const runtime = api as CompactionRuntime;
 	const model = await summaryModel(runtime, context);
 	if (model === undefined) return undefined;
+	// The previous summary is the conversation's head message, block and all, so the instruction's merge rule sees it.
 	const previous = previousSummary(compaction.entries[0]);
-	const prior = previous === undefined ? undefined : prose(previous);
-	const messages = withoutHeadSummary(compaction.messages, previous);
+	if (compaction.messages.length === 0) return previous === undefined ? undefined : { kind: "summary", summary: previous };
 	const request: SummaryRequest = { api: runtime, context, model: model.model, thinkingLevel: model.thinkingLevel };
-
-	let summary: string | undefined;
-	if (messages.length === 0) {
-		summary = prior;
-	} else if (await isSplitTurn(compaction, runtime, context)) {
-		const split = lastUserIndex(messages);
-		const history = split < 0 ? messages : messages.slice(0, split);
-		const prefix = split < 0 ? [] : messages.slice(split);
-		const historySummary =
-			history.length === 0
-				? prior ?? COMPACTION_NO_HISTORY
-				: await complete(request, promptFor(history, prior, compaction.instructions));
-		if (historySummary === undefined) return undefined;
-		if (prefix.length === 0) {
-			summary = historySummary;
-		} else {
-			const prefixSummary = await complete(request, turnPrefixPrompt(prefix, compaction.instructions));
-			if (prefixSummary === undefined) return undefined;
-			summary = splitTurnSummary(historySummary, prefixSummary);
-		}
-	} else {
-		summary = await complete(request, promptFor(messages, prior, compaction.instructions));
-	}
-	if (summary === undefined) return undefined;
-
-	return { kind: "summary", summary };
+	const summary = await complete(
+		request,
+		compactionPrompt(serializeConversation([...compaction.messages]), withCompactionFocus(COMPACTION_PROMPT, compaction.instructions)),
+	);
+	return summary === undefined ? undefined : { kind: "summary", summary };
 }
 
 /**
@@ -324,10 +238,6 @@ export function cheaperFromTranscript(
 	return transcript < cached ? "the part to summarize is small: a transcript of it costs less than reading the whole context from the cache" : undefined;
 }
 
-function refusal(call: { id: string; name: string }): ToolResultMessage {
-	return { role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: COMPACTION_TOOL_REFUSED }], isError: true, timestamp: Date.now() };
-}
-
 /**
  * The summary, asked for at the end of the conversation itself (see the top of this file). `undefined` when it cannot
  * be had this way, with the reason told to `options.gaveUp`.
@@ -352,49 +262,50 @@ async function summarizeOnConversation(
 	// Without a provider session nothing was requested yet, so there is no cache to read either.
 	if (session === undefined) return gaveUp("the conversation has sent no request yet");
 
-	let view = await runtime.context(runtime.conversationId, context);
+	// Only the span that compaction replaces, as the DeepSeek harness asks: the kept tail stays verbatim beside the
+	// summary, so describing it in the summary too would say the same thing twice. The request still starts with the
+	// conversation's own prompt, tools and messages, so the provider reads it from the cache the thread wrote.
+	const latest = await runtime.context(runtime.conversationId, context);
+	const cut = latest.entries.findIndex((entry) => entry.id === compaction.firstKept);
+	if (cut <= 0) return gaveUp("there is nothing before the part that is kept");
+	let view = await runtime.context(runtime.conversationId, context, { at: latest.entries[cut - 1]!.id });
 	const end = askableEnd(view);
 	if (end === null) return gaveUp("tools are running and nothing precedes them");
 	if (end !== undefined) view = await runtime.context(runtime.conversationId, context, { at: end });
 	if (!view.messages.some((message) => message.role !== "system")) return gaveUp("there is nothing to summarize");
 
-	const cheaper = cheaperFromTranscript(view.messages, compaction.messages, model, Date.now());
+	// Whether the cache holds is decided by the last answered request, which is at the end of the conversation and not
+	// at the end of the part being summarized.
+	const cheaper = cheaperFromTranscript(latest.messages, compaction.messages, model, Date.now());
 	if (cheaper !== undefined) return gaveUp(cheaper);
 
 	const extensions = agent.extensions ?? [];
-	const prompt = withCompactionFocus(COMPACTION_INLINE_PROMPT, compaction.instructions);
+	const prompt = withCompactionFocus(COMPACTION_PROMPT, compaction.instructions);
 	const messages: Message[] = [...(await requestMessages(runtime, extensions, view.messages, context)), askMessage(model, prompt)];
 	// The agent's own request options (pi-durable's generation task): another retention, thinking level or session
 	// would be another cache entry. Not `deferred`: a summary is waited for.
 	const { deferred: _deferred, ...stream } = runtime.settings.stream;
 	const request: SimpleStreamOptions = {
 		...stream,
+		maxTokens: SUMMARY_MAX_TOKENS,
 		signal: runtime.signal ?? context.abortSignal,
 		sessionId: session.sessionId,
 		...(agent.thinkingLevel === "off" ? {} : { reasoning: agent.thinkingLevel }),
 		onPayload: (payload: unknown) => requestPayload(runtime, extensions, model, payload, context),
 	} as SimpleStreamOptions;
 
-	const total: { usage?: Usage } = {};
-	for (let attempt = 1; attempt <= SUMMARY_REQUESTS; attempt++) {
-		const response = await runtime.models.completeSimple(model, { messages: [...messages] }, request);
-		const wait = statedWait(response);
-		if (wait !== undefined) throw wait;
-		if (response.stopReason === "error" || response.stopReason === "aborted") return gaveUp(`the request failed: ${response.errorMessage ?? response.stopReason}`);
-		await recordUsage({ api: runtime, context, model }, response);
-		if (total.usage === undefined) total.usage = JSON.parse(JSON.stringify(response.usage)) as Usage;
-		else addUsage(total.usage, response.usage);
-		const text = textOf(response);
-		if (text !== undefined) {
-			options.summarized?.({ conversationId: runtime.conversationId, model: `${model.provider}/${model.id}`, requests: attempt, usage: total.usage });
-			return text;
-		}
-		const calls = response.content.flatMap((block) => (block.type === "toolCall" ? [block] : []));
-		if (calls.length === 0) return gaveUp(response.stopReason === "length" ? "the summary did not fit the model's answer" : "the model wrote no summary");
-		// The model went on working. Its calls are answered, not run, and it is asked again.
-		messages.push(response, ...calls.map(refusal));
+	const response = await runtime.models.completeSimple(model, { messages }, request);
+	const wait = statedWait(response);
+	if (wait !== undefined) throw wait;
+	if (response.stopReason === "error" || response.stopReason === "aborted") return gaveUp(`the request failed: ${response.errorMessage ?? response.stopReason}`);
+	await recordUsage({ api: runtime, context, model }, response);
+	const text = textOf(response);
+	if (text === undefined) {
+		const calls = response.content.some((block) => block.type === "toolCall");
+		return gaveUp(calls ? "the model called a tool instead of writing a summary" : response.stopReason === "length" ? "the summary did not fit the model's answer" : "the model wrote no summary");
 	}
-	return gaveUp("the model called tools instead of writing a summary");
+	options.summarized?.({ conversationId: runtime.conversationId, model: `${model.provider}/${model.id}`, requests: 1, usage: response.usage });
+	return text;
 }
 
 export function compactionExtension(options: CompactionOptions = {}): Extension {

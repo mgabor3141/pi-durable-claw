@@ -15,10 +15,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { catalogSection, summaryOf } from "../src/codemode-catalog.ts";
 import { harnessExtensions, MEMORY_NAMESPACE } from "../src/harness.ts";
 import { Hindsight, hindsightConfig, isChildThread, recallQuery } from "../src/hindsight.ts";
-import { COMPACTION_SUMMARY_PREFIX, MEMORY_NOTES_CONTEXT, MEMORY_NOTES_NO_TOOLS, MEMORY_RETAIN_CONTEXT } from "../src/prompts.ts";
+import { MEMORY_NOTES_CONTEXT, MEMORY_NOTES_NO_TOOLS, MEMORY_RETAIN_CONTEXT } from "../src/prompts.ts";
 import { object } from "../src/schema.ts";
 import { SecretStore } from "../src/secrets.ts";
 import { structuredOf } from "./structured.ts";
+
+/** pi-durable's own wrapper around a compaction's summary, which no prompt text of ours names. */
+const COMPACTION_SUMMARY_PREFIX = "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
 
 type Seen = { method: string; path: string; auth?: string; body: Record<string, unknown> };
 

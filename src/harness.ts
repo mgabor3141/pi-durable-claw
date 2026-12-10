@@ -205,6 +205,34 @@ export const PROVIDER_RETRY = { maxRetries: 3, maxRetryDelayMs: 60_000 } as cons
 export const HARNESS_SETTINGS = { toolExecution: "sequential", retry: RETRY_POLICY, stream: PROVIDER_RETRY, steeringMode: "all" } as const satisfies HarnessSettings;
 
 /**
+ * Compaction at the DeepSeek harness's ratios (`packages/compaction/compaction-basic/src/config.ts` in
+ * deepseek-ai/deepseek-harness): summarize when a conversation reaches 80% of the model's window, and keep the newest
+ * 16% of that window verbatim. pi's 20,000-token tail is a tenth of a 200k window; on the local 1M model it is a
+ * fiftieth, and every compaction drops the context to near nothing. pi-durable's policy is absolute tokens with
+ * per-model overrides, so the ratios are resolved here, from the catalog. A model that is not in the catalog keeps
+ * pi-durable's defaults (16,384 / 20,000).
+ */
+const COMPACTION_RESERVE_RATIO = 0.2;
+const COMPACTION_RETAIN_RATIO = 0.16;
+
+function compactionSettings(
+	models: HarnessOptions["models"],
+): { reserveTokens: number; keepRecentTokens: number; modelOverrides?: Record<string, { reserveTokens: number; keepRecentTokens: number }> } | undefined {
+	if (models === undefined) return undefined;
+	const catalog = typeof models === "function" ? models() : models;
+	const modelOverrides: Record<string, { reserveTokens: number; keepRecentTokens: number }> = {};
+	for (const model of catalog.getModels()) {
+		const window = model.contextWindow;
+		if (!(window > 0)) continue;
+		modelOverrides[`${model.provider}/${model.id}`] = {
+			reserveTokens: Math.round(window * COMPACTION_RESERVE_RATIO),
+			keepRecentTokens: Math.round(window * COMPACTION_RETAIN_RATIO),
+		};
+	}
+	return { reserveTokens: 16_384, keepRecentTokens: 20_000, ...(Object.keys(modelOverrides).length === 0 ? {} : { modelOverrides }) };
+}
+
+/**
  * A pi-durable Harness whose model calls `codemode` and the workspace's `read`/`write`/`edit`/`bash`, whose environment
  * is the workspace over SSH (pi-env), and whose scripts reach the harness's tools as nested calls.
  */
@@ -213,6 +241,7 @@ export async function openHarness(
 	context: Context = BACKGROUND_CONTEXT,
 ): Promise<Harness> {
 	const registry = createRegistry();
+	const compaction = compactionSettings(options.models);
 	for (const extension of harnessExtensions(options)) registry.install(extension);
 	// A direct call to a tool only scripts call is answered with the script that calls it (`direct-calls.ts`).
 	registry.install(directCallsExtension(registry));
@@ -226,7 +255,7 @@ export async function openHarness(
 			// Every tool call's environment is the workspace container over SSH, starting where this conversation
 			// says it works: a project's root, a Scratch thread's own folder, or the home fallback.
 			env: (target) => workspaceEnv(options.workspace.connection, target.cwd ?? WORKSPACE_HOME),
-			settings: HARNESS_SETTINGS,
+			settings: { ...HARNESS_SETTINGS, ...(compaction === undefined ? {} : { compaction }) },
 			conversationCreated: recordConversationStart(),
 		},
 		context,
