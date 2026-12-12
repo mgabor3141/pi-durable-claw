@@ -111,7 +111,9 @@ export function sshCommandLine(host: string, command: string): string {
 		throw new Error(`ssh: ${JSON.stringify(host)} is not a host: give a name from ~/.ssh/config, user@host, or ssh://user@host:port`);
 	}
 	if (command.trim() === "") throw new Error("ssh: the command is empty");
-	return `ssh -n -o BatchMode=yes -o StrictHostKeyChecking=accept-new -- ${shellWord(host)} ${shellWord(command)}`;
+	// The command goes to `bash -s` on stdin, not as the login shell's command line: sshd hands an argument to whatever
+	// shell the account has (fish, say), and a command written for POSIX would be parsed by the wrong one.
+	return `printf %s ${shellWord(command)} | ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -- ${shellWord(host)} bash -s`;
 }
 
 /** `ssh`: run a command on another machine, from the workspace, with bash's result (output, exitCode, truncated). */

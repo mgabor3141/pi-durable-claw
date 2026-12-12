@@ -223,6 +223,17 @@ workspace, and a long output's full file is said to be on that machine (`Full ou
 the workspace and a machine, or between machines. `machines_list()` and `machine_remove({ name })` do what they say;
 the list's `via` is `tailnet` for a machine on your tailnet, `direct` for one reached by its address.
 
+**Commands run in the user's session.** A command sent over SSH lands in a logind session with no seat: a real shell,
+but none of the environment a desktop sets up, and polkit treats the session as inactive, so mounting a removable disk
+or anything else seat-gated answers `auth_admin`. A coding agent at that desk would simply have it. So at each
+connection the harness asks the machine's systemd manager for its environment (`systemctl --user show-environment`,
+which the desktop fills in at login) and runs every command as a transient scope of that manager
+(`systemd-run --user --scope`), which inherits it and belongs to the user's own session. Nothing is written down per
+machine: no desktop names, no socket paths, no polkit rules. A machine without systemd, or with no user manager
+running, is probed and its commands run as before. The wrapper passes `--expand-environment=no` (systemd-run would
+otherwise expand `$VAR` in a command meant for the shell) and travels the command base64-encoded, so its own quoting
+can never change what runs; `--scope` keeps it the caller's child, with the same stdio, exit code and signals.
+
 **Machines on your tailnet.** A machine whose host is a MagicDNS name (`….ts.net`) or an address in Tailscale's
 `100.64.0.0/10` is reached through this host's own tailnet node: `claw remote` turns the node on, and its SOCKS5 proxy
 on `127.0.0.1:1080` carries the harness's `ssh` (`~/.ssh/config` is not involved; `machines/ssh_config` is written by

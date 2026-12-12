@@ -19,8 +19,11 @@ const argv = (line: string) =>
 describe("the ssh command line", () => {
 	it("passes the host and the remote command as one argument each, exactly as given", () => {
 		const command = `cd /srv && grep -c "it's" 'a b' | awk '{print $1}'; echo "$HOME" \`date\` 80 \\n; exit 3`;
-		expect(argv(sshCommandLine("deploy@web-1", command))).toEqual(["-n", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "--", "deploy@web-1", command]);
-		expect(argv(sshCommandLine("ssh://me@host:2222", "uptime")).slice(-2)).toEqual(["ssh://me@host:2222", "uptime"]);
+		const line = sshCommandLine("deploy@web-1", command);
+		expect(argv(line)).toEqual(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "--", "deploy@web-1", "bash", "-s"]);
+		// The command itself is the stdin of `bash -s`, byte for byte, whatever the login shell would make of it.
+		expect(execFileSync("bash", ["-c", `ssh() { cat; }; ${line}`], { encoding: "utf8" })).toBe(command);
+		expect(argv(sshCommandLine("ssh://me@host:2222", "uptime"))).toContain("ssh://me@host:2222");
 	});
 
 	it("refuses what is not a host, and an empty command", () => {
@@ -50,7 +53,7 @@ describe("the ssh command line", () => {
 				structuredOutput: { output: string; exitCode: number };
 				isError?: boolean;
 			};
-			expect(result.structuredOutput).toEqual({ output: "<-n>\n<-o>\n<BatchMode=yes>\n<-o>\n<StrictHostKeyChecking=accept-new>\n<-->\n<web-1>\n<echo \"it's $HOME\">\n", truncated: false, exitCode: 7 });
+			expect(result.structuredOutput).toEqual({ output: "<-o>\n<BatchMode=yes>\n<-o>\n<StrictHostKeyChecking=accept-new>\n<-->\n<web-1>\n<bash>\n<-s>\n", truncated: false, exitCode: 7 });
 			expect(result.isError).toBe(true);
 		} finally {
 			process.env.PATH = path;

@@ -25,6 +25,7 @@ import { acceptHostKey, connectSsh, forgetHostKey, HostKeyChangedError, HostKeyU
 import type { HostCommand, T3Attachment } from "@mgabor3141/pi-durable-t3";
 import { arr, bool, int, opt, str } from "@earendil-works/pi-schema";
 import { type Env, setting } from "./env.ts";
+import { detectSession, withSession, type Session } from "./session.ts";
 import { COPY_FILE_TOOL_DESCRIPTION, MACHINE_ADD_PARAMETERS, MACHINE_ADD_TOOL_DESCRIPTION, MACHINE_PARAMETER_DESCRIPTION, MACHINE_REMOVE_TOOL_DESCRIPTION, MACHINES_LIST_TOOL_DESCRIPTION } from "./prompts.ts";
 import { object } from "./schema.ts";
 
@@ -95,7 +96,7 @@ export class Machines {
 	readonly #options: MachinesOptions;
 	/** Open connections, by machine; each with the address it was opened for, so a machine given another address connects
 	 * again. */
-	readonly #open = new Map<string, { readonly key: string; readonly connection: Promise<{ connection: Connection; home: string }> }>();
+	readonly #open = new Map<string, { readonly key: string; readonly connection: Promise<{ connection: Connection; home: string; session: Session | undefined }> }>();
 	/** The bridge once attached, for what reads it at once (`/machines`, `machines_list`, a call's environment). */
 	#bridge: MachinesBridge | undefined;
 	/** The ssh configuration tailnet machines connect with, and the hosts its proxy may dial. */
@@ -320,11 +321,14 @@ export class Machines {
 
 	/** The machine as the call's environment, connected. The call's gate (`gate`) allowed it; access taken back or run
 	 * out since is refused. */
-	async env(name: string, conversationId: number): Promise<RemoteExecutionEnv> {
+	async env(name: string, conversationId: number): Promise<ExecutionEnv> {
 		const machine = this.#machine(name);
 		if (!this.#approved(name, this.threadOf(conversationId))) throw new MachineError(`Using ${name} is not allowed here now: its access was taken back or ran out. Call again to ask the user.`);
-		const { connection, home } = await this.#connection(name, machine);
-		return new RemoteExecutionEnv({ connection, id: `pi-env:${alias(name)}`, cwd: machine.cwd ?? home });
+		const { connection, home, session } = await this.#connection(name, machine);
+		// The session's variables are the daemon's default environment (`shellEnv`), so a command inherits the display
+		// and the session bus even before it is scoped; the scope itself is what polkit sees.
+		const env = new RemoteExecutionEnv({ connection, id: `pi-env:${alias(name)}`, cwd: machine.cwd ?? home, ...(session === undefined ? {} : { shellEnv: { ...session.env } }) });
+		return withSession(env, session);
 	}
 
 	/**
@@ -415,7 +419,7 @@ export class Machines {
 		};
 	}
 
-	async #connection(name: string, machine: MachineConfig): Promise<{ connection: Connection; home: string }> {
+	async #connection(name: string, machine: MachineConfig): Promise<{ connection: Connection; home: string; session: Session | undefined }> {
 		const key = address(machine);
 		const open = this.#open.get(name);
 		if (open !== undefined && open.key === key) return open.connection;
@@ -424,7 +428,7 @@ export class Machines {
 		if (problem !== undefined) throw new MachineError(problem);
 		const target = this.#target(name, machine);
 		const connection = connectSsh({ ...target, onLog: (line) => this.#options.log?.info("machine daemon", { machine: name, line: line.trim() }) }).then(
-			({ connection, remote }) => ({ connection, home: remote.home }),
+			async ({ connection, remote }) => ({ connection, home: remote.home, session: await detectSession(connection, { id: `pi-env:${alias(name)}`, cwd: remote.home }) }),
 			(error: unknown) => {
 				this.#open.delete(name);
 				throw new MachineError(connectFailure(name, this, error));
