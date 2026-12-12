@@ -2,3 +2,6 @@
 node_modules/
 .env
 data/
+
+# the Go binary built beside it
+tailnet/tailnet
