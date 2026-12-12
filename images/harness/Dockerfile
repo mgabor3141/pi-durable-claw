@@ -18,10 +18,11 @@ RUN go vet . && go test . && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -
 FROM ${NODE_IMAGE}
 # openssh-client: the harness reaches the workspace over SSH. ca-certificates: downloads, and claw-tailnet verifying
 # Let's Encrypt. git and curl: the T3 bridge builds when it is installed from git (it fetches T3 and its web app).
+# netcat-openbsd: an `ssh` to a machine on the tailnet goes through this node's SOCKS5 proxy (`nc -X 5 -x … %h %p`).
 # pnpm installs a version by its lockfile; corepack keeps it in COREPACK_HOME, which the node user owns so a version
 # that names another pnpm can fetch it.
 ENV COREPACK_HOME=/opt/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-RUN apt-get update && apt-get install -y --no-install-recommends openssh-client ca-certificates git curl \
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-client ca-certificates git curl netcat-openbsd \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& corepack enable && corepack prepare pnpm@10.32.1 --activate \
 	&& mkdir -p /data /pubkey /app && chown -R node:node /data /pubkey /app /opt/corepack

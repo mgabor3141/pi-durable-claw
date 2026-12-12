@@ -459,7 +459,7 @@ export const MACHINE_ADD_TOOL_DESCRIPTION =
 	"Add another machine the harness can reach, or change one, under a name. Returns the harness's public key for it: put that line in ~/.ssh/authorized_keys of the user there. The private key stays with the harness. Then pass machine: name to bash, read, write or edit; the first use asks the user to approve the connection.";
 export const MACHINE_ADD_PARAMETERS = {
 	name: "Lowercase letters, digits and dashes: nas, pi, gpu-box",
-	host: "Host name or address",
+	host: "Host name or address; a tailnet name (…ts.net) or 100.x address is reached through this host's own node",
 	user: "The user to log in as; default the harness's own, node",
 	port: "Default 22",
 	cwd: "Where commands start and relative paths resolve; default that user's home",

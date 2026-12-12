@@ -220,7 +220,17 @@ SSH, as the workspace itself is reached: the same results, Stop and timeouts, an
 workspace). T3's row for such a command starts with `# on <name>`, so it does not read as one that ran in the
 workspace, and a long output's full file is said to be on that machine (`Full output on <name>: <file>`).
 `copy_file({ from: { path, machine? }, to: { path, machine? } })` moves a file of any size or kind between
-the workspace and a machine, or between machines. `machines_list()` and `machine_remove({ name })` do what they say.
+the workspace and a machine, or between machines. `machines_list()` and `machine_remove({ name })` do what they say;
+the list's `via` is `tailnet` for a machine on your tailnet, `direct` for one reached by its address.
+
+**Machines on your tailnet.** A machine whose host is a MagicDNS name (`….ts.net`) or an address in Tailscale's
+`100.64.0.0/10` is reached through this host's own tailnet node: `claw remote` turns the node on, and its SOCKS5 proxy
+on `127.0.0.1:1080` carries the harness's `ssh` (`~/.ssh/config` is not involved; `machines/ssh_config` is written by
+the harness). Only the hosts of machines you added are dialled: `machines/tailnet-hosts` names them, and the proxy
+re-reads it as machines come and go, so the agent cannot wander to other peers on the tailnet whatever its ACLs say.
+A machine on the tailnet that cannot be reached yet says why (`remote access is off`, or the node has not logged in)
+instead of timing out. The workspace's `ssh` tool runs in the workspace container, which has no node of its own; it is
+for machines reached directly.
 
 The first use of a machine in a thread waits for your approval: T3's approval card in the run, and "Needs approval" in
 the sidebar. It says what the agent wants it for, and at the first connection the machine's host key fingerprint, to

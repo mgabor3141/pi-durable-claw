@@ -38,6 +38,12 @@ export interface TailnetOptions {
 	/** The harness's HTTP address, when it does not listen on loopback (default `http://127.0.0.1:<port>`). */
 	readonly upstream?: string;
 	readonly workspace: { readonly host: string; readonly port: number; readonly user: string; readonly sshDir: string; readonly hostKeyAlias: string };
+	/**
+	 * Machines on the tailnet, reached by the harness's own `ssh` through this node: a SOCKS5 proxy it serves on
+	 * `address` (loopback), and the file naming the hosts it may dial (the machines the user added; re-read as they
+	 * change). Off when unset.
+	 */
+	readonly outbound?: { readonly address: string; readonly allowFile: string };
 	/** The program and leading arguments; default `claw-tailnet` on PATH. */
 	readonly command?: readonly string[];
 	readonly log: { info(message: string, fields?: Record<string, unknown>): void; warn(message: string, fields?: Record<string, unknown>): void };
@@ -173,6 +179,7 @@ export class Tailnet implements RemoteAccess {
 			"--known-hosts", join(workspace.sshDir, "known_hosts"),
 			"--host-key-alias", workspace.hostKeyAlias,
 			...(allow.length === 0 ? [] : ["--allow", allow.join(",")]),
+			...(this.#options.outbound === undefined ? [] : ["--outbound", this.#options.outbound.address, "--outbound-allow", this.#options.outbound.allowFile]),
 		];
 		const startedAt = Date.now();
 		this.#spawnedAt = startedAt;

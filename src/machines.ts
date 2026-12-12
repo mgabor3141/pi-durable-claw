@@ -59,6 +59,12 @@ export interface MachinesOptions {
 	/** The bridge, resolved once attached. A gate that runs before (one woken at startup, while the bridge attaches)
 	 * waits for it rather than losing its card. */
 	readonly bridge: Promise<MachinesBridge>;
+	/**
+	 * The tailnet this host is on, when it is: machines whose host is a tailnet name or address are reached through this
+	 * host's own node by a SOCKS5 proxy, and `state` says whether the node runs, so a machine that cannot be reached says
+	 * why instead of timing out. Unset: a tailnet host is an ordinary one and fails the ordinary way.
+	 */
+	readonly tailnet?: { readonly proxy: string; readonly state: () => "off" | "starting" | "needs-login" | "needs-approval" | "running" | "stopped" };
 	readonly now?: () => number;
 	readonly log?: { info(message: string, fields?: Record<string, unknown>): void; warn(message: string, fields?: Record<string, unknown>): void };
 }
@@ -77,6 +83,11 @@ class MachineError extends Error {}
 /** The alias a machine's host key is kept under in `known_hosts`, and its key's comment. */
 const alias = (name: string): string => `claw-machine-${name}`;
 
+/** Whether a host is on the tailnet: a MagicDNS name, or an address in Tailscale's CGNAT range (100.64.0.0/10). */
+const TAILNET_NAME = /\.ts\.net$/i;
+const TAILNET_ADDRESS = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
+const onTailnet = (host: string): boolean => TAILNET_NAME.test(host) || TAILNET_ADDRESS.test(host);
+
 /** `user@host:port`, leaving out what is not set. */
 const address = (machine: MachineConfig): string => `${machine.user === undefined ? "" : `${machine.user}@`}${machine.host}${machine.port === undefined ? "" : `:${machine.port}`}`;
 
@@ -87,11 +98,17 @@ export class Machines {
 	readonly #open = new Map<string, { readonly key: string; readonly connection: Promise<{ connection: Connection; home: string }> }>();
 	/** The bridge once attached, for what reads it at once (`/machines`, `machines_list`, a call's environment). */
 	#bridge: MachinesBridge | undefined;
+	/** The ssh configuration tailnet machines connect with, and the hosts its proxy may dial. */
+	readonly #sshConfig: string;
+	readonly #tailnetHosts: string;
 
 	constructor(options: MachinesOptions) {
 		this.#options = options;
-		void options.bridge.then((bridge) => (this.#bridge = bridge));
+		this.#sshConfig = join(options.dir, "ssh_config");
+		this.#tailnetHosts = join(options.dir, "tailnet-hosts");
 		mkdirSync(options.dir, { recursive: true, mode: 0o700 });
+		this.#writeTailnetRouting();
+		void options.bridge.then((bridge) => (this.#bridge = bridge));
 	}
 
 	get #file(): string {
@@ -150,7 +167,51 @@ export class Machines {
 			identityFile: this.#keyFile(name),
 			knownHostsFile: join(this.#options.dir, "known_hosts"),
 			hostKeyAlias: alias(name),
+			// A machine on the tailnet is reached through this host's own node: the config has the ProxyCommand, and only
+			// the hosts in the allowlist beside it can be dialled.
+			...(this.#tailnetRoute(machine.host) ? { configFile: this.#sshConfig } : {}),
 		};
+	}
+
+	/** The ssh configuration for tailnet machines, and the allowlist of hosts the node may dial. Both are written here,
+	 * from the machines the user added; the proxy re-reads the allowlist as it changes. */
+	#writeTailnetRouting(): void {
+		mkdirSync(this.#options.dir, { recursive: true, mode: 0o700 });
+		const hosts = Object.values(this.read().machines).map((machine) => machine.host).filter(onTailnet);
+		writeFileSync(this.#tailnetHosts, `${hosts.join("\n")}${hosts.length === 0 ? "" : "\n"}`, { mode: 0o600 });
+		const proxy = this.#options.tailnet?.proxy;
+		writeFileSync(
+			this.#sshConfig,
+			[
+				"# Machines on the tailnet, written by claw: they are reached through this host's own node (claw-tailnet),",
+				"# whose SOCKS5 proxy dials only the machines the user added. Do not edit; it is rewritten as they change.",
+				"Host *",
+				`\tProxyCommand nc -X 5 -x ${proxy ?? "127.0.0.1:1080"} %h %p`,
+				"",
+			].join("\n"),
+			{ mode: 0o600 },
+		);
+	}
+
+	/** Whether this host reaches `host` through its tailnet node (the list says so; a call relies on `routeProblem`). */
+	tailnetRoute(host: string): boolean {
+		return this.#tailnetRoute(host);
+	}
+
+	/** Whether this host reaches `host` through its tailnet node. */
+	#tailnetRoute(host: string): boolean {
+		return this.#options.tailnet !== undefined && onTailnet(host);
+	}
+
+	/** Why a machine on the tailnet cannot be reached yet, or undefined when it can be tried: the node is off, or it has
+	 * not logged in. A machine not on the tailnet, or one this host reaches directly, has no problem. */
+	routeProblem(host: string): string | undefined {
+		if (!this.#tailnetRoute(host)) return undefined;
+		const state = this.#options.tailnet!.state();
+		if (state === "running") return undefined;
+		if (state === "off") return `${host} is on your tailnet, and remote access is off: run \`claw remote\` to turn it on, or turn it on in T3.`;
+		if (state === "needs-login") return `${host} is on your tailnet, and this host has not logged in to it yet: run \`claw remote\` for the login link.`;
+		return `${host} is on your tailnet, and this host's node is ${state}: wait a moment, or run \`claw remote\`.`;
 	}
 
 	/** The `known_hosts` lines trusted for a machine: none until the user allowed it on a card, or after its host or port
@@ -187,6 +248,7 @@ export class Machines {
 		const changed = before !== undefined && JSON.stringify(before) !== JSON.stringify(next);
 		const moved = before !== undefined && address(before) !== address(next);
 		this.#write({ machines: { ...file.machines, [name]: next }, grants: moved ? file.grants.filter((grant) => grant.machine !== name) : file.grants });
+		this.#writeTailnetRouting();
 		if (moved && (before.host !== next.host || before.port !== next.port)) await forgetHostKey(this.#target(name, before)).catch(() => {});
 		if (moved) this.#close(name);
 		return { authorizedKey: this.authorizedKey(name), changed };
@@ -200,6 +262,7 @@ export class Machines {
 		const file = this.read();
 		const { [name]: _removed, ...machines } = file.machines;
 		this.#write({ machines, grants: file.grants.filter((grant) => grant.machine !== name) });
+		this.#writeTailnetRouting();
 		rmSync(join(this.#options.dir, name), { recursive: true, force: true });
 	}
 
@@ -357,6 +420,8 @@ export class Machines {
 		const open = this.#open.get(name);
 		if (open !== undefined && open.key === key) return open.connection;
 		if (open !== undefined) this.#close(name);
+		const problem = this.routeProblem(machine.host);
+		if (problem !== undefined) throw new MachineError(problem);
 		const target = this.#target(name, machine);
 		const connection = connectSsh({ ...target, onLog: (line) => this.#options.log?.info("machine daemon", { machine: name, line: line.trim() }) }).then(
 			({ connection, remote }) => ({ connection, home: remote.home }),
@@ -572,7 +637,8 @@ export function machineTools(machines: Machines): ToolRegistration[] {
 					...(args.port === undefined ? {} : { port: args.port }),
 					...(args.cwd === undefined ? {} : { cwd: args.cwd }),
 				});
-				return json({ name: args.name, changed, authorizedKey, next: `Append authorizedKey to ~/.ssh/authorized_keys of ${args.user ?? "that user"} on ${args.host}, then use machine: "${args.name}".` });
+				const route = machines.tailnetRoute(args.host) ? ` It is on your tailnet, so calls reach it through this host's node; that has to be logged in (\`claw remote\`).` : "";
+				return json({ name: args.name, changed, authorizedKey, next: `Append authorizedKey to ~/.ssh/authorized_keys of ${args.user ?? "that user"} on ${args.host}, then use machine: "${args.name}".${route}` });
 			},
 		} as ToolRegistration,
 		{
@@ -589,7 +655,7 @@ export function machineTools(machines: Machines): ToolRegistration[] {
 			name: "machines_list",
 			description: MACHINES_LIST_TOOL_DESCRIPTION,
 			parameters: object({}),
-			structuredOutputSchema: arr(object({ name: str(), host: str(), user: opt(str()), port: opt(int()), cwd: opt(str()), access: str(), hostKeyTrusted: bool(), authorizedKey: str() })),
+			structuredOutputSchema: arr(object({ name: str(), host: str(), user: opt(str()), port: opt(int()), cwd: opt(str()), access: str(), via: str(), hostKeyTrusted: bool(), authorizedKey: str() })),
 			callers: ["tools"],
 			async execute(_args, api) {
 				const threadId = machines.threadOf(api.conversationId);
@@ -597,6 +663,7 @@ export function machineTools(machines: Machines): ToolRegistration[] {
 					name,
 					...machine,
 					access: machines.access(name, threadId),
+					via: onTailnet(machine.host) && machines.tailnetRoute(machine.host) ? "tailnet" : "direct",
 					hostKeyTrusted: machines.hostKeyFingerprint(name) !== undefined,
 					authorizedKey: machines.authorizedKey(name),
 				}));

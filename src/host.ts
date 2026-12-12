@@ -198,7 +198,15 @@ async function main(): Promise<void> {
 	// Other machines the agent adds and the user approves; their keys and host keys stay here (`machines.ts`).
 	// A machine's gate woken at startup, before the bridge is attached, waits for it (`machines.ts`).
 	const bridgeAttached = Promise.withResolvers<MachinesBridge>();
-	const machines = new Machines({ dir: join(root, "machines"), approvalMs: machineApprovalMs(process.env), bridge: bridgeAttached.promise, log });
+	const machines = new Machines({
+		dir: join(root, "machines"),
+		approvalMs: machineApprovalMs(process.env),
+		bridge: bridgeAttached.promise,
+		// A machine whose host is a tailnet name is reached through this host's own node, whose SOCKS5 proxy dials the
+		// hosts beside it. `claw remote` turns the node on; this is the state a call reads before it tries.
+		tailnet: { proxy: "127.0.0.1:1080", state: () => (readRemoteEnabled(root) ? (readStatusFile(root)?.state ?? "starting") : "off") },
+		log,
+	});
 	const updates = launcherUpdates(process.env, log);
 	const NONE_HIDDEN: ReadonlySet<string> = new Set();
 	// The threads a person started keep their prompt cache for an hour, so a pause does not cost the whole context
@@ -253,6 +261,9 @@ async function main(): Promise<void> {
 		// The harness may listen on one interface (`--listen`, as this image does) rather than loopback.
 		upstream: `http://${listen.host === "0.0.0.0" || listen.host === "::" ? "127.0.0.1" : listen.host}:${PORT}`,
 		workspace: { host: workspaceConfig.host, port: workspaceConfig.port, user: target.user!, sshDir, hostKeyAlias: target.hostKeyAlias! },
+		// Machines on the tailnet: the harness's `ssh` reaches them through this node's SOCKS5 proxy, and only the hosts
+		// the user added are dialled (the file `machines.ts` writes).
+		outbound: { address: "127.0.0.1:1080", allowFile: join(root, "machines", "tailnet-hosts") },
 		log,
 	});
 

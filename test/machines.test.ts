@@ -187,7 +187,35 @@ describe("machines", () => {
 			authorizedKey: machines.authorizedKey("nas"),
 			next: 'Append authorizedKey to ~/.ssh/authorized_keys of max on nas.lan, then use machine: "nas".',
 		});
-		expect(await run("machines_list", {})).toEqual([{ name: "nas", host: "nas.lan", user: "max", port: 2222, access: "asks", hostKeyTrusted: false, authorizedKey: machines.authorizedKey("nas") }]);
+		expect(await run("machines_list", {})).toEqual([{ name: "nas", host: "nas.lan", user: "max", port: 2222, access: "asks", via: "direct", hostKeyTrusted: false, authorizedKey: machines.authorizedKey("nas") }]);
+	});
+
+	it("reaches a machine on the tailnet through this host's own node, and names only those hosts for its proxy", async () => {
+		const state: { value: "off" | "running" } = { value: "off" };
+		const machines = new Machines({
+			dir: join(dir, "tailnet"),
+			approvalMs: 3_600_000,
+			bridge: Promise.resolve(fakeBridge(() => ({ decision: "cancel" })).bridge as never),
+			tailnet: { proxy: "127.0.0.1:1080", state: () => state.value },
+		});
+		made.push(machines);
+		await machines.add("mac", { host: "mac.tail1234.ts.net", user: "veronika" });
+		await machines.add("nas", { host: "nas.lan" });
+		expect(await readFile(join(dir, "tailnet", "ssh_config"), "utf8")).toContain("ProxyCommand nc -X 5 -x 127.0.0.1:1080 %h %p");
+		expect(await readFile(join(dir, "tailnet", "tailnet-hosts"), "utf8"), "only the tailnet machine's name is dialled").toBe("mac.tail1234.ts.net\n");
+		expect(machines.routeProblem("mac.tail1234.ts.net")).toContain("remote access is off");
+		expect(machines.routeProblem("nas.lan")).toBeUndefined();
+		state.value = "running";
+		expect(machines.routeProblem("mac.tail1234.ts.net")).toBeUndefined();
+		// The list says how each machine is reached.
+		const list = machineTools(machines).find((candidate) => candidate.name === "machines_list")!;
+		const listed = structuredOf(list, await list.execute({} as never, { conversationId: 1 } as never, BACKGROUND_CONTEXT as never)) as { name: string; via: string }[];
+		expect(Object.fromEntries(listed.map((each) => [each.name, each.via]))).toEqual({ mac: "tailnet", nas: "direct" });
+		// A 100.x address is a tailnet machine too, and removing one takes it out of the allowlist.
+		await machines.add("phone", { host: "100.101.102.103" });
+		expect(await readFile(join(dir, "tailnet", "tailnet-hosts"), "utf8")).toContain("100.101.102.103");
+		await machines.remove("phone");
+		expect(await readFile(join(dir, "tailnet", "tailnet-hosts"), "utf8")).toBe("mac.tail1234.ts.net\n");
 	});
 
 	it("lets a gate that runs before the bridge is attached (one woken at startup) wait for it, and ask then", async () => {

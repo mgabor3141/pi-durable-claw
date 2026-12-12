@@ -42,6 +42,8 @@ func main() {
 	hostKeyAlias := flag.String("host-key-alias", "claw-workspace", "the name the workspace's key is stored under")
 	allow := flag.String("allow", "", "comma-separated logins or tags allowed besides the node's owner")
 	verbose := flag.Bool("verbose", false, "log Tailscale's own messages")
+	outbound := flag.String("outbound", "", "SOCKS5 address for the harness's own connections onto the tailnet, e.g. 127.0.0.1:1080 (empty: none)")
+	outboundAllow := flag.String("outbound-allow", "", "file of hosts outbound connections may go to, one per line (required with -outbound; none listed: nothing)")
 	flag.Parse()
 	logger := log.New(os.Stderr, "", 0)
 	if *stateDir == "" || *identity == "" || *knownHosts == "" {
@@ -50,6 +52,7 @@ func main() {
 	if err := run(options{
 		stateDir: *stateDir, hostname: *hostname, upstream: *upstream, workspace: *workspace, workspaceUser: *workspaceUser,
 		identity: *identity, knownHosts: *knownHosts, hostKeyAlias: *hostKeyAlias, allow: splitList(*allow), verbose: *verbose,
+		outbound: *outbound, outboundAllow: *outboundAllow,
 	}, logger); err != nil {
 		logger.Fatal(err)
 	}
@@ -59,6 +62,7 @@ type options struct {
 	stateDir, hostname, upstream, workspace, workspaceUser, identity, knownHosts, hostKeyAlias string
 	allow                                                                                      []string
 	verbose                                                                                    bool
+	outbound, outboundAllow                                                                    string
 }
 
 func splitList(value string) []string {
@@ -151,6 +155,11 @@ func run(opts options, logger *log.Logger) error {
 		}
 		_ = relay.Serve(listener)
 	}()
+	if opts.outbound != "" {
+		allow := newAllowList(opts.outboundAllow)
+		go allow.watch(ctx)
+		go serveOutbound(ctx, server, opts.outbound, allow, logger)
+	}
 	httpServer := &http.Server{Handler: Proxy(upstreamURL, gate, logger.Printf), ReadHeaderTimeout: 30 * time.Second}
 	go serveHTTPS(ctx, server, httpServer, logger)
 
