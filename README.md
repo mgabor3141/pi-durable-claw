@@ -379,9 +379,9 @@ in seconds for the short and the long retention, else Anthropic's two lifetimes 
 writes as Anthropic does. A provider that reports cache reads alone and has no lifetime in the catalog has none to
 count, and its cache is taken to hold however long the thread paused. That is a local engine (llama.cpp, vLLM): it
 keeps a conversation for hours, until it needs the room for another. So after a pause its prompt is not rendered again
-(`/reload` or a compaction does that), a compaction asks for its summary on the conversation, and the memory step runs
-however long the answer took. Each of these would otherwise read again, from the start, a context the engine still
-holds. If your engine does drop a conversation by the clock, give the model's entry in `models.json` a `promptCache`:
+(`/reload` or a compaction does that), and a compaction asks for its summary on the conversation. Each of these would
+otherwise read again, from the start, a context the engine still holds. If your engine does drop a conversation by
+the clock, give the model's entry in `models.json` a `promptCache`:
 `{ "short": 14400 }` is four hours.
 
 The harness logs `a prompt cache miss` (a warning) for a request that should have read the cache and did not: the
@@ -561,88 +561,6 @@ pages and contexts nobody registered (popups, a crashed caller's) after five min
 upload, download or file chooser to the user (the agent's `browser_act` does, above); closing the panel closes its
 tab. The URL is reached from Browserless, not from the device, so no host forwarder or proxy is needed.
 
-## Memory
-
-Long-term memory is [Hindsight](https://github.com/vectorize-io/hindsight), which you deploy yourself, as with
-Browserless; the harness only connects to it. `HINDSIGHT_URL` turns it on (for example `http://hindsight:8888`),
-`HINDSIGHT_API_KEY` is sent as a bearer token when your server requires one, and `HINDSIGHT_BANK` names the memory bank
-(default `claw`). Without `HINDSIGHT_URL` there is no memory: nothing is recalled or stored, the memory tools are not
-offered, and the harness logs that at start. A malformed value stops the harness; a server that does not answer yet
-does not (the log says so, and recalls say so until it answers).
-
-How it works (`src/hindsight.ts`):
-
-- **Recall.** The message that opens a context is searched for: one before which nothing in the model's context was
-  given memories. That is a thread's first message and the first after a compaction (unless the compaction kept a
-  message that still carries its memories), and the next one when that one got nothing: nothing was found, the search
-  took too long, or the message was too short to search with (under 5 characters: "ok"). The message can be from you,
-  another thread or the scheduler; a note or a child's report is not searched for. A child thread (one an agent
-  started for a task) gets no memories at all, whoever writes in it. After a compaction the search is for what the
-  conversation is about (the summary's goal) and then the message, since the first message after one is often a few
-  words. The observations that come back are stored with the message as a hidden `<memories>` block, through the
-  bridge's `messageContext`. Observations are what Hindsight consolidates from the facts it extracted: de-duplicated,
-  each backed by its sources. Stored with the message, not added to each request, so the prompt cache holds; and given
-  once a context, so nothing recalled has to be checked against what the context already holds. Hindsight fills a
-  1,024-token budget with the best matches, and what is relevant is its to say: claw asks it to drop the matches its
-  decision model judges no help to the message (`rerank.prune`; the best match always stays). Without a decision model
-  set up for recall, Hindsight only ranks, and the budget is filled with the best it has.
-
-  A later message gets no recall of its own; the agent calls `memory_recall` when it needs to. After the memories the
-  block names the pages of the memory wiki (up to 50, a folder as a path), or says that there are none yet, so the
-  agent starts every context knowing what the wiki holds: what to read when its topic comes up, and what is missing or
-  doubled. T3 shows the block right after your message as a `memory_recall` row (no tool ran): how many memories and
-  pages, and exactly what the model was given. The harness logs how long each search took. The bridge waits at most 10
-  seconds; a failed search becomes a line in the block saying memory could not be searched, and pages that cannot be
-  listed are left out.
-- **Remembering.** The moment a run has answered, its thread is asked what in the latest turn is worth remembering
-  weeks from now, one self-contained statement per line, or `NOTHING`, which is the usual answer. The ask is the
-  request the agent would send next, to the same model with the same thinking level, session and options, with one
-  more message: a system message where the model takes one mid-conversation (`compat.supportsMidConvoSystemMessages`),
-  else a user message. Nothing is written to the thread, and a tool call there is turned down. The notes are stored as
-  the turn's document (the conversation and its entry range, so a memory can be traced to its turn); `NOTHING` stores
-  nothing. A failure is logged, never fatal.
-
-  **This asks the thread's own model once more after every turn somebody asked for.** Not after a turn a scheduled
-  task started: what it produces is the job's output, not something you said or settled. And not in a child thread
-  (one an agent started for a task, whoever writes in it later): there "the user" is another agent, and what the child
-  finds reaches memory through its report, in its parent's turn. Hindsight's own plugins leave scheduled runs and
-  subagent sessions out the same way. The request starts exactly as the turn's last one did, so a provider's prompt
-  cache (Anthropic's, llama.cpp's, vLLM's) answers all of it but the ask; no history is cut or rewritten. A step still
-  running when the thread sends its next request is stopped, and one that fails is logged: either way its turns are
-  asked about by the next answer's step, stored as one document. A step is sent only right after an answer, and not
-  when the provider's cache is known not to hold the thread (the answer took longer than the cache lasts; see "Prompt
-  cache" above), so memory never reads a whole thread again. Turns not yet written when the harness stops are lost. The
-  harness logs what each step cost (`memory: notes stored for a turn`, `memory: nothing to remember from a turn`: its
-  time and its tokens, nearly all of which should be `cacheRead`).
-- **Undo** does not reach memory: the notes of turns that were taken back stay ("Undo and redo" below).
-- **Tools** for scripts: `memory_recall` (observations, pruned, as the recall that opens a context), `memory_reflect`,
-  `memory_retain` and the `memory_pages_*` page tools. The codemode catalog lists them under a heading of their own,
-  `## memory`, whose line is what every thread sees of what memory is for: "Long-term memory across conversations,
-  yours to keep in order: search it, correct what is wrong, and keep its wiki of pages current without being asked."
-
-  With `memory_retain` the agent stores something itself. Its line in the catalog says when: to correct a memory that
-  proved wrong or out of date (the `<memories>` block says so too), and for what is worth keeping from a turn that
-  writes no notes, a scheduled task's or a child thread's. Anything else is in the notes already, and storing it by
-  hand would store it twice; the memory step in turn leaves out what the agent stored itself, unless it can put it as
-  a statement that stands on its own where the agent did not.
-
-  The page tools keep a wiki: pages Hindsight writes from what memory holds and rewrites as it changes, each answering
-  one question, in folders. The wiki is the agent's to keep, and the tools tell it so: it creates a page on its own
-  when a topic will come up again (a project, a person, a standing arrangement), sharpens a question that drifted, and
-  deletes a page that doubles another, which loses nothing, since the memories stay. A page gets a name, a question
-  and a folder. Not Hindsight's tags, which would leave it empty (a tagged page is written only from memories carrying
-  those tags, and nothing stored here carries any), and not a size. The tools answer with what a tool can be called
-  with: a node's id, kind and name, and a page's question. Not Hindsight's whole record of a node (its refresh
-  settings, the backing model, tags, timestamps), which is several times the size for every page of a listing.
-  Hindsight writes a page in the background, so creating one answers with its id and a note that reading it gives
-  nothing yet, and that what was first said in this turn appears on it once memory holds it; changing a page's
-  question says the same of the rewrite.
-
-What Hindsight does with it (the model it calls to extract facts, the embedding model, its database) is your
-deployment's configuration. Choose the embedding model before storing anything: changing it later re-embeds every
-memory. Hindsight's default is English-only, and its multilingual `hs-embed-1` covers English, Spanish, French,
-German, Portuguese, Japanese, Korean and Chinese.
-
 ## MCP servers
 
 The agent owns its MCP configuration: `/home/agent/.mcp.json` in the workspace, in Claude Code's `.mcp.json`
@@ -767,12 +685,8 @@ appears in a tool's output comes back as `${NAME}`. This keeps secrets out of th
 it is not a wall between the agent and its secrets (a transformed value is not recognised, and the agent may read a
 secret on purpose). Each use is logged by name.
 
-Two places take text that a model reads later, and there a secret's name stays a name: a scheduled task's prompt, and
-the memory tools (what `memory_retain` stores, a page's name and question). Resolved there, the value would be written
-into every thread the task starts, or kept in long-term memory and recalled into contexts. A value that is written out
-in full is scrubbed to its placeholder before anything of memory leaves the harness: what a memory tool is given, the
-notes the memory step writes (somebody may have typed the value into a message), and what a message is searched for
-with.
+One place takes text that a model reads later, and there a secret's name stays a name: a scheduled task's prompt.
+Resolved there, the value would be written into every thread the task starts.
 
 ## Threads that drive each other
 
@@ -867,10 +781,6 @@ back. What changes is what the model is sent. Files in the workspace, anything d
 threads the agent started stay as they are. Stop a running turn first. After `/undo step` the thread waits for you:
 send a message to steer it, or `/continue`.
 
-Memory does not follow. The notes written from a turn record what happened, and stay in Hindsight when the turn is
-taken back: a later recall, in this thread or another, can bring one up. Removing a memory is done in Hindsight
-itself; there is no tool for it yet.
-
 ### The thread's tree
 
 Because nothing is deleted, a thread that was undone and written on again has several lines. `/tree` shows them all
@@ -891,7 +801,7 @@ with no thread named on them).
 
 A long thread shows the turns around where you are, with buttons for more. The page is shown here only: not sent to
 the model, gone when the harness restarts, and its buttons work for 30 minutes after their last use (run `/tree`
-again for a fresh one). Memory does not follow a move either.
+again for a fresh one).
 
 ## Continue without a message
 

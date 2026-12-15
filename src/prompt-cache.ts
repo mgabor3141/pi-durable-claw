@@ -29,7 +29,7 @@ export const answeredOf = (messages: readonly Message[]): AssistantMessage[] =>
  * `undefined`), and its cache is taken to hold however long ago the last request was. That is a local engine: it keeps
  * a conversation for hours, until it needs the room for another. Anthropic's five minutes, guessed for it, had a pause
  * end in a cold read of a context the engine still held (the prompt rendered again, the compaction summarized from a
- * transcript), and a long answer go without its memory step.
+ * transcript).
  */
 export function cacheHolds(answered: readonly AssistantMessage[], model: CachedModel, now: number):
 	| { readonly holds: true; readonly last: AssistantMessage; readonly lifetimeMs: number | undefined }

@@ -1,5 +1,5 @@
 // A request on a conversation: the request the agent itself would send next, with one more message that asks for
-// something else (a compaction's summary, the memory step's notes). Such a request starts byte for byte as the agent's
+// something else (a compaction's summary). Such a request starts byte for byte as the agent's
 // own last one did, so the provider's prompt cache answers everything but the ask. It goes to the model the agent's own
 // requests went to, with the same thinking level, session and options, and through the same request hooks; the ask
 // follows the conversation, and nothing before it is left out or rewritten.

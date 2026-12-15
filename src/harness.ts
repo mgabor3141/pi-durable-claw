@@ -9,7 +9,7 @@ import { recordConversationStart, workspaceContextExtension } from "./context.ts
 import { codemodeTimersExtension, timerGlobal } from "./codemode-timers.ts";
 import { codemodeCatalogExtension } from "./codemode-catalog.ts";
 import { preambleExtension } from "./preamble.ts";
-import { MEMORY_NAMESPACE_DESCRIPTION, THREAD_NAMESPACE_DESCRIPTION } from "./prompts.ts";
+import { THREAD_NAMESPACE_DESCRIPTION } from "./prompts.ts";
 import { fixedPromptExtension } from "./fixed-prompt.ts";
 import { compactionExtension, type CompactionOptions } from "./compaction.ts";
 import { browserTools, type SharedBrowserProvider } from "./browser.ts";
@@ -21,7 +21,7 @@ import { directCallsExtension } from "./direct-calls.ts";
 import { webTools, type WebConfig } from "./web.ts";
 import { summarizeTools } from "./summarize.ts";
 import { workspaceEnv, type WorkspaceConnection, WORKSPACE_HOME } from "./workspace.ts";
-import { type SecretStore, secretsTool, withSecrets, withSecretsKeptOut } from "./secrets.ts";
+import { type SecretStore, secretsTool, withSecrets } from "./secrets.ts";
 import { setting, type Env } from "./env.ts";
 
 type SecretsLogger = Parameters<typeof withSecrets>[2];
@@ -93,7 +93,6 @@ const ON_MACHINE: Readonly<Record<string, (args: Record<string, unknown>) => str
 };
 const clip = (text: string) => (text.length > 300 ? `${text.slice(0, 300)}…` : text);
 const machineAware = (tool: ToolRegistration, machines: Machines): ToolRegistration => (ON_MACHINE[tool.name] === undefined ? tool : onMachine(tool, machines));
-const memoryTool = (tool: ToolRegistration): boolean => tool.name.startsWith("memory_");
 
 /**
  * The extensions of the assistant conversation: the preamble, upstream's durable `codemode` extension, and the
@@ -117,9 +116,8 @@ export function harnessExtensions(options: HarnessExtensionOptions = {}): readon
 		...summarizeTools(options.late),
 	];
 	const secrets = options.secrets;
-	// Every tool gets the secrets it names where it runs, except the memory tools: what they are given is stored and
-	// read back, so a secret's name in it stays a name.
-	const harnessTools = secrets === undefined ? tools : [...tools.map((tool) => (memoryTool(tool) ? withSecretsKeptOut(tool, secrets.store) : withSecrets(tool, secrets.store, secrets.log))), secretsTool(secrets.store)];
+	// Every tool gets the secrets it names where it runs.
+	const harnessTools = secrets === undefined ? tools : [...tools.map((tool) => withSecrets(tool, secrets.store, secrets.log)), secretsTool(secrets.store)];
 	return [
 		// Before the fixed prompt: wraps apply in this order, so the fixed prompt keeps the catalog it renders.
 		codemodeCatalogExtension(),
@@ -127,10 +125,7 @@ export function harnessExtensions(options: HarnessExtensionOptions = {}): readon
 		preambleExtension(),
 		createCodemodeExtension({ sandbox: codemodeSandbox(), inlineBudget: Number.POSITIVE_INFINITY, globals: [timerGlobal()] }) as Extension,
 		codemodeTimersExtension(),
-		// A codemode namespace is the extension that brings the tools, so the memory tools are one of their own: their
-		// heading's line is what a thread always sees of what memory is for.
-		defineExtension({ name: "harness-tools", tools: harnessTools.filter((tool) => !memoryTool(tool)) }),
-		...(harnessTools.some(memoryTool) ? [defineExtension({ name: "memory-tools", namespace: MEMORY_NAMESPACE, tools: harnessTools.filter(memoryTool) })] : []),
+		defineExtension({ name: "harness-tools", tools: harnessTools }),
 		// A call that uses a machine waits, parked, for the user's approval before it runs.
 		...(machines === undefined ? [] : [machineGate(machines, ON_MACHINE)]),
 		...(options.extraExtensions ?? []),
@@ -144,9 +139,6 @@ export function harnessExtensions(options: HarnessExtensionOptions = {}): readon
 		imageCheckExtension(),
 	];
 }
-
-/** The memory tools (`memory_*`, the host's `extraTools` when memory is on), grouped in codemode's listing. */
-export const MEMORY_NAMESPACE: ToolNamespace = { name: "memory", description: MEMORY_NAMESPACE_DESCRIPTION };
 
 /** The thread tools, grouped in codemode's listing. */
 export const THREAD_NAMESPACE: ToolNamespace = { name: "thread", description: THREAD_NAMESPACE_DESCRIPTION };

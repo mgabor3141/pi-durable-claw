@@ -184,7 +184,7 @@ describe("tool registration", () => {
 			}
 		};
 		// Names Docker's DNS answers on the deployment's network that no list can know: `.env.example`'s memory, and others.
-		for (const url of ["http://hindsight:8888/v1/default/banks", "http://ntfy/", "http://ollama:11434/api/tags", "http://postgres:5432/", "http://localhost./", "http://workspace.:3000/", "http://app.localhost/"]) {
+		for (const url of ["http://ntfy/", "http://ollama:11434/api/tags", "http://postgres:5432/", "http://localhost./", "http://workspace.:3000/", "http://app.localhost/"]) {
 			expect(refused(url), url).toBe(true);
 		}
 		// Site-local, the rest of link-local, and a private IPv4 address inside IPv6 (IPv4-compatible, NAT64, 6to4).

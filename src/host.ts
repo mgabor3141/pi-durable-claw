@@ -14,7 +14,6 @@ import { promptUpdateTitle } from "./prompt-update-title.ts";
 import { statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { join } from "node:path";
-import { Hindsight, hindsightConfig, isChildThread } from "./hindsight.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Registry } from "@earendil-works/pi-durable";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -182,12 +181,6 @@ async function main(): Promise<void> {
 	// web_fetch's browser fallback: a fresh-context tab when the reader fails. Off unless asked for.
 	const browserFallback = broker !== undefined && setting(process.env, "WEB_FETCH_BROWSER_FALLBACK") === "1" ? broker : undefined;
 	if (web.readerUrl !== undefined && browserFallback === undefined) log.info("web_fetch has no browser fallback: it needs BROWSERLESS_URL and WEB_FETCH_BROWSER_FALLBACK=1");
-	// Long-term memory is Hindsight, which you deploy yourself, as with Browserless (`hindsight.ts`). Without
-	// HINDSIGHT_URL there is no memory: no recall, nothing stored, no memory tools.
-	const memoryConfig = hindsightConfig(process.env);
-	const memory = memoryConfig === undefined ? undefined : new Hindsight(memoryConfig, log);
-	if (memory === undefined) log.info("memory off: HINDSIGHT_URL is not set");
-	else await memory.check();
 	// Notifications on your phone are ntfy, which you run yourself too (`ntfy.ts`): the bridge decides when a user who
 	// is not looking at T3 is told, and this sends it. Without NTFY_URL nobody is told.
 	const ntfy = ntfyConfig(process.env);
@@ -229,10 +222,8 @@ async function main(): Promise<void> {
 				log.info("a compaction's summary was written on the conversation", { conversationId, model, requests, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite, cacheWrite1h: usage.cacheWrite1h ?? 0, input: usage.input, output: usage.output }),
 			gaveUp: (conversationId, why) => log.warn("a compaction's summary was written from a transcript instead, uncached", { conversationId, why }),
 		},
-		...(memory === undefined ? {} : { extraTools: memory.tools() }),
 		extraExtensions: [
 			mcp.extension(),
-			...(memory === undefined ? [] : [memory.extension()]),
 			cacheRetention.extension(),
 			// A request that should have read the prompt cache and did not: it paid for the whole context again.
 			cacheMissExtension(
@@ -245,9 +236,6 @@ async function main(): Promise<void> {
 			toolRegistry = registry;
 		},
 	});
-	// A child thread gets no memories and writes none (`hindsight.ts`); the bridge knows what a thread is to its parent.
-	// And no secret's value leaves the harness in what memory stores or searches for.
-	memory?.attach({ childThread: (conversationId) => isChildThread(late.bridge?.threadOf(conversationId)), scrub: (text) => secrets.scrub(text) });
 	// Connect MCP servers before the T3 bridge accepts input, so the first prompt sees their tools.
 	await mcp.start();
 
@@ -339,10 +327,6 @@ async function main(): Promise<void> {
 	// A `/compact` or `/reload` sent as a queued message waits its turn: the run that ends answers it before the
 	// queue goes on.
 	toolRegistry?.install(t3.queuedCommands());
-	// A message that opens a context (a thread's first, or the first after a compaction) gets the memories recalled for
-	// it, as part of it; T3 shows them as a memory_recall row. The run that answers the message asks, not its sender, and
-	// the model's answer waits for it: `recallFor` logs how long.
-	if (memory !== undefined) toolRegistry?.install(t3.messageContext((request) => memory.recallFor(request)));
 
 	// Each thread's priority (T3's "Priority" option) in its requests and compaction summaries, for a model whose
 	// provider sets `compat.vllmPriority` in models.json: the inference gateway takes a lower one sooner.
@@ -378,7 +362,6 @@ async function main(): Promise<void> {
 		await closeHarnessFirst(
 			() => harness.close(BACKGROUND_CONTEXT),
 			async () => {
-				memory?.close();
 				machines.close();
 				await tailnet.close();
 				await mcp.close();

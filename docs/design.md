@@ -4,9 +4,8 @@ Status: `docker compose up` runs the harness and a workspace (the README has the
 workspace, web search and page fetch, the browser through T3's preview, MCP servers over HTTP (with OAuth and the
 harness's secrets), the thread tools, scheduled tasks (webhook triggers included), other machines (asked for first),
 updates from T3 or `claw update` (undone when a version does not come up) and a system prompt fixed per thread.
-Memory is Hindsight, deployed by you and connected by `HINDSIGHT_URL`; notifications go through ntfy, which you run
-too (`NTFY_URL`). Not built: spending caps, self-update, devcontainers, host conversations. Sections marked
-**unverified** are assumptions a spike must confirm.
+Notifications go through ntfy, which you run yourself (`NTFY_URL`). Not built: spending caps, self-update,
+devcontainers, host conversations. Sections marked **unverified** are assumptions a spike must confirm.
 
 ## Goal
 
@@ -200,33 +199,6 @@ Three layers:
    in-flight work after the restart. Self-update, the agent restarting into a new release, would bring back a
    restart tool (removed while nothing needed it: MCP configuration and secrets apply live, the prompt has `/reload`).
 
-## Memory
-
-[Hindsight](https://github.com/vectorize-io/hindsight), adopted as a service rather than built: retain, recall and
-reflect over memory banks, with consolidated observations, and recall by vector, keyword, entity graph and time. It is
-an integration point, like Browserless: you deploy Hindsight, `HINDSIGHT_URL` connects it, and without it there is no
-memory. The harness recalls observations for the message that opens a context, a thread's first or the first after a
-compaction (stored with it, hidden, so the prompt cache holds; later, the agent calls `memory_recall` when it needs to).
-Once a context, so nothing recalled is checked against what the context holds; after a compaction the search is for the
-summary's goal and the message. Hindsight says what is relevant: it is asked to drop what its decision model judges no
-help. After each turn somebody asked for, the thread itself is asked what is worth remembering (its own next request,
-with one more message, so the prompt cache answers it); only that answer is stored, so Hindsight extracts from notes
-rather than from transcripts full of passing detail. A turn a scheduled task started writes no notes, and a child thread
-(one an agent started for a task) gets no memories and writes none: its work reaches memory through its report, in its
-parent's turn. Scripts get `memory_recall`, `memory_reflect`, the page tools and `memory_retain`, for a correction or
-for what a turn without notes finds worth keeping (the README's "Memory"). Left to the deployment: the model Hindsight
-calls, its embedding model, where it runs and whether agents share it (one bank each, `HINDSIGHT_BANK`; separate keys
-need Hindsight's tenant extension). Not built: importing past threads.
-
-Today every new conversation starts with the same conventions (global `AGENTS.md`, global skills, cwd, project
-`AGENTS.md` and skills, and the conversation-start time); anything else the agent keeps is files it reads on demand.
-
-## Spending caps
-
-Opt-in caps per task, per day, per month and per scheduled task. The agent can read its budget but not raise it. A
-24/7 agent on schedules with no approvals is exactly where a runaway loop costs money. pi-durable already records
-usage per conversation; the check runs before each model request.
-
 ## Notifications
 
 Built (README "Notifications"). The bridge decides when a user who is not looking at T3 is told, from what T3's own
@@ -234,7 +206,7 @@ clients report of themselves; the harness sends it through ntfy. Nothing is stor
 
 ## Households
 
-**One harness per person.** Each household member gets their own instance: their own keys, memory, workspace and T3
+**One harness per person.** Each household member gets their own instance: their own keys, workspace and T3
 pairing. This is real isolation with almost no new code. Users inside one shared harness would need an account system
 and still not isolate files or keys.
 
@@ -259,7 +231,7 @@ custom app on T3's client runtime. **To check:** the pi mobile UI mentioned on t
 4. Done: MCP servers over HTTP, one container each for key-bearing ones, configured by the agent in `~/.mcp.json`,
    with OAuth and the harness's secrets; tools are called from codemode. stdio servers are refused.
 5. Done: orchestration (the thread tools, and T3's orchestrator toolkit on `/mcp`). Not done: dev-project devcontainers.
-6. Done: memory (Hindsight, as an integration point); notifications (ntfy). Not done: spending caps.
+6. Done: notifications (ntfy). Not done: spending caps.
 7. Done: the release flow (a copy of the data before each update, undo of a version that does not come up,
    `claw rollback`). Not done: self-update.
 8. Host conversations.
