@@ -304,8 +304,9 @@ describe("machines", () => {
 		expect(await machines.gate([{ machine: "box", doing: "bash pwd" }], second as never, BACKGROUND_CONTEXT)).toBeUndefined();
 		const env = await machines.env("box", 1);
 		expect((await exec(env as never, "whoami")).stdout.trim()).toBe(user);
-		// The connection put pi-env's daemon under this sshd's own home, not under the real one.
-		expect((await readdir(join(dir, "home", ".pi", "mobile", "tools"))).filter((name) => name.startsWith("pi-env-"))).toHaveLength(1);
+		// The connection put pi-env's daemon under this sshd's own home, not under the real one: pi-env keeps its tools
+		// in the data folder (`~/.local/share/pi/tools` on Linux).
+		expect((await readdir(join(dir, "home", ".local", "share", "pi", "tools"))).filter((name) => name.startsWith("pi-env-"))).toHaveLength(1);
 		expect(machines.hostKeyFingerprint("box")).toMatch(/^SHA256:\S+ \(ED25519\)$/);
 		expect((await readFile(join(dir, "ask", "known_hosts"), "utf8")).split("\n").filter((line) => line.startsWith("claw-machine-box "))).toHaveLength(1);
 		// The child thread is covered; a fork is a thread of its own and asks, now without a host key to show.
