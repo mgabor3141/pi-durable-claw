@@ -3,11 +3,10 @@
  * on demand with `describeTool(name)`.
  *
  * pi-durable's section declares tools in full until a token budget runs out, cheapest first, and leaves the others
- * unnamed. With the budget unlimited the section was about 26,000 characters, nine tenths of the prompt; with pi's
- * default of 3,000 tokens the largest tools would be the hidden ones, and they are the ones whose arguments are hardest
- * to guess. Here the agent sees that every tool exists and what it is for, and reads a tool's declaration when it first
- * needs it, as tool search works in Claude Code, Codex and the MCP client guidance (a catalog of names and one line,
- * then the full definition on demand).
+ * unnamed; `inlineBudget` now defaults to 0, so its declarations come from `api()` instead. claw passes an unlimited
+ * budget and replaces the section with a catalog: the agent sees that every tool exists and what it is for, and reads
+ * a tool's declaration when it first needs it, as tool search works in Claude Code, Codex and the MCP client guidance
+ * (a catalog of names and one line, then the full definition on demand).
  *
  * - Tools the model also calls directly (`read`, `write`, `edit`, `bash`): not repeated, since their definitions are
  *   in the request already; one sentence says scripts call them too, with the same arguments, and what each returns.
@@ -57,9 +56,9 @@ function directLine(tools: readonly ToolRegistration[]): string | undefined {
 	return `Your own tools ${list} are not listed: scripts call them too, with the same arguments.${results.length === 0 ? "" : ` In a script, ${results.join("; ")}.`}`;
 }
 
-/** The codemode tool's sentence about the section, and what it says now. */
-const SECTION_SENTENCE = "The `codemode` section of the system prompt lists the tools scripts can call, by namespace, as far as space allows.";
-const CATALOG_SENTENCE = "The `codemode` section of the system prompt lists the tools scripts can call, one line each, besides your own tools, which scripts call too; `describeTool(name)` gives a tool's declaration.";
+/** The codemode tool's sentence about the section, and the catalog's. */
+const SECTION_SENTENCE = "the tools and namespaces in the `codemode` section.";
+const CATALOG_SENTENCE = "the `codemode` section of the system prompt lists the tools scripts can call, one line each, besides your own tools, which scripts call too; `describeTool(name)` gives a tool's declaration.";
 
 /** A description's first sentence, on one line: what the catalog says about a tool. */
 export function summaryOf(description: string): string {
