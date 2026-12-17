@@ -30,8 +30,8 @@ const TIMER_NAMES = ["setTimeout", "clearTimeout", "setInterval", "clearInterval
 const NAMED = new RegExp(`\\b(?:${TIMER_NAMES.join("|")})\\b`, "u");
 const DECLARED = new RegExp(`\\b(?:function\\*?|const|let|var|class)\\s+(?:${TIMER_NAMES.join("|")})\\b`, "u");
 
-/** The script's own sentence about timers, as the codemode tool's description says it. */
-const NO_TIMERS = "No Node, file system, network, or timers.";
+/** The anchor the codemode tool's description ends its environment sentence with, and what timers add. */
+const NO_TIMERS = "Also: `console.log()`";
 const WITH_TIMERS = "No Node, file system, or network. `setTimeout` and `setInterval` wait in real time; a timer still pending when the script ends is cancelled.";
 
 /** Resolves at `deadline` (ms since the epoch), or rejects when the call is stopped. */
@@ -131,7 +131,7 @@ export function codemodeTimersExtension(): Extension {
 				const input = args as { code?: unknown };
 				return tool.execute((typeof input.code === "string" ? { ...input, code: withTimers(input.code) } : args) as never, api, context);
 			};
-			return { ...tool, description: tool.description.replace(NO_TIMERS, WITH_TIMERS), execute };
+			return { ...tool, description: tool.description.replace(NO_TIMERS, `${WITH_TIMERS}\n\n${NO_TIMERS}`), execute };
 		},
 	};
 	return { name: "codemode-timers", wraps: [wrap] };
