@@ -318,7 +318,9 @@ be called at once and is found the same way. `src/fixed-prompt.ts` keeps the pro
 When a conversation reaches 80% of the model's window, compaction keeps the newest 16% of it verbatim and replaces the
 older span with a summary. Those are the DeepSeek harness's ratios (`thresholdRatio` and `retainRatio` in
 compaction-basic), resolved per model from the catalog in `harness.ts`; pi's own defaults (keep 20,000 tokens) suited a
-200k window and left a 1M model with 2% after every compaction. Automatic thresholds, the cut and `/compact` come from
+200k window and left a 1M model with 2% after every compaction. The bridge sets a cut of its own for each compaction: a
+quarter of what the thread used, never under 20,000 tokens and never more than the 16% share above, which still binds
+at the threshold. Automatic thresholds, the cut and `/compact` come from
 pi-durable; the summary is stored as the durable `pi.compaction` entry and shown as a completed item in T3.
 
 `/compact` typed while the agent works compacts at once, beside the run. Sent as a queued message (T3's queue), it

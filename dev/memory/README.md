@@ -104,8 +104,8 @@ Chrome small enough for a limit of 256: `--chrome-flag=--no-zygote --chrome-flag
 
 Not covered:
 
-- MCP servers, memory (Hindsight), the web tools, notifications and remote access are off, as on a host that has none
-  of them configured.
+- MCP servers, the web tools, notifications and remote access are off, as on a host that has none of them configured.
+  The harness keeps its own memory notes without a service.
 - Compaction and the prompt cache. The scripted model has a window of 200,000 tokens, which no phase fills, and it
   reports no cached tokens, so the host always takes the path of a provider without a cache.
 - Attachments a person sends, and T3's preview panel.
