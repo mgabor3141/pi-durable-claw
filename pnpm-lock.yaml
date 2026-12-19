@@ -33,8 +33,8 @@ importers:
         specifier: 1.10.0
         version: 1.10.0
       '@mgabor3141/pi-durable-t3':
-        specifier: git+https://github.com/mgabor3141/pi-durable-t3.git#7dfe36ce450b3a64913a04f1cbb1ec2efc21adcb
-        version: https://codeload.github.com/mgabor3141/pi-durable-t3/tar.gz/7dfe36ce450b3a64913a04f1cbb1ec2efc21adcb(@earendil-works/chord@1.10.0(ws@8.23.3))(@earendil-works/pi-ai@1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.3))(@earendil-works/pi-durable@1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.3))(@earendil-works/pi-schema@1.10.0)(redis@6.4.0)
+        specifier: git+https://github.com/mgabor3141/pi-durable-t3.git#010caff6473effa3fe1aae67937f29d40118acda
+        version: https://codeload.github.com/mgabor3141/pi-durable-t3/tar.gz/010caff6473effa3fe1aae67937f29d40118acda(@earendil-works/chord@1.10.0(ws@8.23.3))(@earendil-works/pi-ai@1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.3))(@earendil-works/pi-durable@1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.3))(@earendil-works/pi-schema@1.10.0)(redis@6.4.0)
       playwright-core:
         specifier: 1.64.1
         version: 1.64.1
@@ -236,8 +236,8 @@ packages:
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
 
-  '@mgabor3141/pi-durable-t3@https://codeload.github.com/mgabor3141/pi-durable-t3/tar.gz/7dfe36ce450b3a64913a04f1cbb1ec2efc21adcb':
-    resolution: {tarball: https://codeload.github.com/mgabor3141/pi-durable-t3/tar.gz/7dfe36ce450b3a64913a04f1cbb1ec2efc21adcb}
+  '@mgabor3141/pi-durable-t3@https://codeload.github.com/mgabor3141/pi-durable-t3/tar.gz/010caff6473effa3fe1aae67937f29d40118acda':
+    resolution: {tarball: https://codeload.github.com/mgabor3141/pi-durable-t3/tar.gz/010caff6473effa3fe1aae67937f29d40118acda}
     version: 0.2.115
     engines: {node: '>=22.19.0'}
     peerDependencies:
@@ -1498,7 +1498,7 @@ snapshots:
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
-  '@mgabor3141/pi-durable-t3@https://codeload.github.com/mgabor3141/pi-durable-t3/tar.gz/7dfe36ce450b3a64913a04f1cbb1ec2efc21adcb(@earendil-works/chord@1.10.0(ws@8.23.3))(@earendil-works/pi-ai@1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.3))(@earendil-works/pi-durable@1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.3))(@earendil-works/pi-schema@1.10.0)(redis@6.4.0)':
+  '@mgabor3141/pi-durable-t3@https://codeload.github.com/mgabor3141/pi-durable-t3/tar.gz/010caff6473effa3fe1aae67937f29d40118acda(@earendil-works/chord@1.10.0(ws@8.23.3))(@earendil-works/pi-ai@1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.3))(@earendil-works/pi-durable@1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.3))(@earendil-works/pi-schema@1.10.0)(redis@6.4.0)':
     dependencies:
       '@earendil-works/chord': 1.10.0(ws@8.23.3)
       '@earendil-works/pi-ai': 1.10.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.3)
