@@ -264,6 +264,8 @@ async function main(): Promise<void> {
 			scratchDir,
 			// Every image and file a user sends lives here, where the agent works, named to it by path.
 			attachmentsDir: join(WORKSPACE_HOME, "attachments"),
+			// Automation manifests and codemode/bash steps live here, in the workspace; each automation is a folder.
+			workflowsDir: join(WORKSPACE_HOME, "automations"),
 			// T3 works in the workspace container, with `/` as its root: every absolute path in the protocol is an
 			// environment path, and there is no harness-filesystem fallback.
 			env,
@@ -330,6 +332,8 @@ async function main(): Promise<void> {
 	// A provider request whose first output has not arrived after ten seconds shows a quiet "Prompt processing…" row,
 	// and forgets it when output arrives.
 	toolRegistry?.install(t3.promptProcessing());
+	// Durable deterministic automations: codemode/bash steps whose JSON results decide whether to wake a model thread.
+	toolRegistry?.install(t3.automations());
 
 	// Each thread's priority (T3's "Priority" option) in its requests and compaction summaries, for a model whose
 	// provider sets `compat.vllmPriority` in models.json: the inference gateway takes a lower one sooner.

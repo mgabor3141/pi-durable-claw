@@ -20,6 +20,17 @@ That is why the agent works without approval prompts: a full-autonomy agent can 
 steal it. The one thing it asks for first is another machine of yours ("Machines" below), which holds what the
 workspace does not.
 
+## Automations
+
+Deterministic automations live in the workspace at `/home/agent/automations/`: each automation is a folder with
+`automation.json` and its codemode or bash step files. The bridge runs them as durable pi-durable tasks: schedules,
+webhooks and manual runs start them; each deterministic step's JSON result can update durable state, wait for a signal,
+or wake a model thread (a new thread or an existing one). Agent tools `automation_list`, `automation_run`,
+`automation_show`, `automation_list_runs`, `automation_cancel`, `automation_signal` and `automation_hooks` manage them;
+the full manifest, result envelope and webhook rules are in `@mgabor3141/pi-durable-t3`'s `docs/automations.md`. A
+model call happens only when a step explicitly returns `wake`; deterministic steps run codemode with bash/file tools
+or bash in the workspace, with no model or secrets.
+
 ## Install
 
 Requirements: a Linux server with Docker (Compose v2) and git, and a model provider you can reach from it.
