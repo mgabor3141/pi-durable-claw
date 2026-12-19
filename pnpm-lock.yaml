@@ -238,7 +238,7 @@ packages:
 
   '@mgabor3141/pi-durable-t3@https://codeload.github.com/mgabor3141/pi-durable-t3/tar.gz/010caff6473effa3fe1aae67937f29d40118acda':
     resolution: {tarball: https://codeload.github.com/mgabor3141/pi-durable-t3/tar.gz/010caff6473effa3fe1aae67937f29d40118acda}
-    version: 0.2.115
+    version: 0.2.116
     engines: {node: '>=22.19.0'}
     peerDependencies:
       '@earendil-works/chord': ^1.10.0
