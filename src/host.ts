@@ -327,6 +327,9 @@ async function main(): Promise<void> {
 	// A `/compact` or `/reload` sent as a queued message waits its turn: the run that ends answers it before the
 	// queue goes on.
 	toolRegistry?.install(t3.queuedCommands());
+	// A provider request whose first output has not arrived after ten seconds shows a quiet "Prompt processing…" row,
+	// and forgets it when output arrives.
+	toolRegistry?.install(t3.promptProcessing());
 
 	// Each thread's priority (T3's "Priority" option) in its requests and compaction summaries, for a model whose
 	// provider sets `compat.vllmPriority` in models.json: the inference gateway takes a lower one sooner.
