@@ -5,7 +5,7 @@
  * server. A failed server does not stop the harness: its tools are absent, and the manager keeps
  * reconnecting it in the background (a model cannot call a tool it was never shown, so waiting for a
  * call would wait forever). A server that drops is reconnected the same way. Scripts call the tools, which codemode's
- * listing leaves out: `searchTools()` finds them. The system prompt names the configured servers; the `mcp` tool says
+ * listing leaves out: `api()` finds them. The system prompt names the configured servers; the `mcp` tool says
  * which are connected and what is wrong.
  *
  * Over HTTP a server that went away is not noticed until it is asked: it is connected from its `initialize` on, and what
@@ -647,7 +647,7 @@ export class McpManager {
 		}
 		state.registeredNames = names;
 		if (state.extension !== undefined) this.registry.uninstall(state.extension);
-		// The server is its tools' namespace for codemode's `describeNamespace()` and `searchTools()`, also before it has any.
+		// The server is its tools' namespace for codemode's `api()`, also before it has any.
 		state.extension = defineExtension({ name: `mcp:${state.entry.name}`, namespace: { name: state.entry.namespace, description: state.entry.config.description ?? "" }, tools });
 		this.registry.install(state.extension);
 		this.options.logger?.info("MCP extension installed", {

@@ -2,7 +2,7 @@
 // (and the bridge's `request_secret` and `ask_user`); `ssh`, the web and browser tools, MCP tools and the rest are `callers: ["tools"]`.
 // A model sometimes calls one of those directly anyway, and pi-durable answers "Tool ssh is not available", which tells
 // it nothing about what to do instead: it may give up on a tool it has. This turns that answer into the call it meant, as a script to
-// send: the same tool, the same arguments, inside `codemode`. A name no tool has gets a pointer to `searchTools()`.
+// send: the same tool, the same arguments, inside `codemode`. A name no tool has gets a pointer to `api()`.
 import { defineExtension, hook, ToolTask, type Extension, type RegistryReader, type ToolExecutionResult } from "@earendil-works/pi-durable";
 
 const UNAVAILABLE = "tool_unavailable";
@@ -10,7 +10,7 @@ const UNAVAILABLE = "tool_unavailable";
 /** The answer to a direct call of `name` with `args`: a script-only tool's script, or how to find the tool meant. */
 export function directCallAnswer(name: string, args: unknown, scriptTool: boolean): string {
 	if (!scriptTool) {
-		return `There is no tool named \`${name}\` to call directly. Call \`codemode\` and find it from the script with searchTools("${name}"), or describeNamespace() for an MCP server's tools.`;
+		return `There is no tool named \`${name}\` to call directly. Call \`codemode\` and run \`await api(${JSON.stringify(name)})\` (a name that is no tool searches), or \`await api({ query, namespace? })\` for an MCP server's tools.`;
 	}
 	const argument = args === undefined || (typeof args === "object" && args !== null && Object.keys(args).length === 0) ? "" : JSON.stringify(args, null, 2);
 	return [

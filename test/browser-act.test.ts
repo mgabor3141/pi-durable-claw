@@ -687,10 +687,10 @@ describe.skipIf(CHROMIUM === undefined)("browser_act on a real Chromium", () => 
 		};
 		const opened = await call("browser_open", { url: site("/downloads") });
 		const sessionId = opened.structuredOutput["sessionId"] as string;
-		const shot = await call("browser_screenshot", { session_id: sessionId, view: true });
+		const shot = await call("browser_screenshot", { sessionId, view: true });
 		expect(shot.structuredOutput).toMatchObject({ type: "image", mimeType: "image/png", view: { width: 1280, height: 800, scale: 1 } });
 		expect(shot.output[0]!.text).toContain("The view is 1280x800 CSS pixels, as is the image");
-		const acted = await call("browser_act", { session_id: sessionId, actions: [{ action: "click", selector: "#bin" }], downloads_dir: "dl-tool" });
+		const acted = await call("browser_act", { sessionId, actions: [{ action: "click", selector: "#bin" }], downloadsDir: "dl-tool" });
 		const path = join(home, "dl-tool", "file.bin");
 		expect(acted.structuredOutput["downloads"]).toEqual([{ url: site("/file.bin"), name: "file.bin", path, bytes: payload.length, type: "application/octet-stream" }]);
 		expect(Object.keys(acted.structuredOutput).slice(0, 6)).toEqual(["sessionId", "url", "title", "status", "notes", "downloads"]);

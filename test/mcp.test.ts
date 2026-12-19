@@ -277,7 +277,7 @@ describe("MCP prompt section", () => {
 		]);
 		expect(text).toBe(
 			[
-				'Your MCP servers (~/.mcp.json), as of this prompt. Call their tools from codemode: searchTools("<server>") or describeNamespace("mcp__<server>") lists them; the mcp tool\'s status says which servers are connected.',
+				'Your MCP servers (~/.mcp.json), as of this prompt. Call their tools from codemode: await api("<server>") lists them, and await api({ query, namespace }) searches them; the mcp tool\'s status says which servers are connected.',
 				"- docs (mcp__docs)",
 				"- issues (mcp__issues): Issues and pull requests",
 			].join("\n"),
@@ -466,7 +466,7 @@ describe("the MCP manager", () => {
 		const extension = registry.snapshot().extension("mcp:docs");
 		expect(extension?.tools?.map((tool) => tool.name)).toEqual(["mcp__docs__search"]);
 		const registered = extension!.tools![0]!;
-		// Script-only, and `deferred` keeps it out of the codemode listing: `searchTools()` finds it.
+		// Script-only, and `deferred` keeps it out of the codemode listing: `api()` finds it.
 		expect(registered.callers).toEqual(["tools"]);
 		expect(registered.deferred).toBe(true);
 		expect(manager.extension().sections?.[0]?.render({} as never, BACKGROUND_CONTEXT)).toContain("- docs (mcp__docs): Documentation");

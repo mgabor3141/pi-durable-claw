@@ -575,7 +575,13 @@ export function onMachine(tool: ToolRegistration, machines: Machines): ToolRegis
 			if (machine === undefined || machine === null || machine === "") return tool.execute(rest as never, api, context);
 			if (typeof machine !== "string") throw new Error("machine: give a machine's name");
 			const env = await machines.env(machine, api.conversationId);
-			return tool.execute(rest as never, { ...api, env } as never, context);
+			const result = await tool.execute(rest as never, { ...api, env } as never, context);
+			// The confirmation's "in your workspace" is only true without a machine: the details say where it ran.
+			const output = result.output?.map((block) => (block.type === "text" ? { ...block, text: block.text.replace(/ in your workspace\.$/u, ".") } : block));
+			const details = typeof result.details === "object" && result.details !== null && !Array.isArray(result.details)
+				? { ...(result.details as Record<string, unknown>), machine }
+				: { machine };
+			return { ...result, ...(output === undefined ? {} : { output: [...output] }), details };
 		},
 	} as ToolRegistration;
 }

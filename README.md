@@ -154,7 +154,7 @@ rendered again still names it). The agent owns its tools under
 `/home/agent`; the workspace image reads `PATH` from `~/.ssh/environment` and includes `jq`. The model tool list is
 `read`, `write`, `edit`, `bash`, `codemode` and the bridge's `request_secret` and `ask_user`, and it never changes. The model calls
 the four workspace tools directly for a single step (a `bash` call is T3's command row), and `codemode` for several
-steps at once or any other tool; scripts call the four too. A model that calls a script-only tool directly anyway
+steps at once or any other tool; scripts call them as `tools.read(args)`, `tools.write(args)`, `tools.edit(args)` and `tools.bash(args)`. A model that calls a script-only tool directly anyway
 (`ssh`, say) gets the script to send instead of pi-durable's "Tool ssh is not available": the same tool with the same
 arguments, inside `codemode` (`src/direct-calls.ts`).
 
@@ -190,6 +190,15 @@ for each thing to know. pi-durable would put them in a `<harness>` block with a 
   which calls it had made. A call that did not run says so: `Not run: The user did not allow nas`.
 - Nothing else is said of a stop: what you send next reaches the model as you sent it. When you stop the agent while
   it writes, its unfinished answer is not sent again.
+
+Tool argument errors are concise (`src/tool-results.ts`): a validation failure keeps the reason lines and adds the
+expected signature (`Invalid arguments for write: ... Expected: write(args: ...)`), without echoing the received
+arguments. An open object schema (the coding tools and the machines' wrapper) runs with an unknown top-level argument
+and appends `Warning: <tool> has no parameter "…"; ignored. Valid parameters: ...` to the output; open structured
+output gets `_warning` too. A closed schema rejects an unknown field as a validation failure. `write` and `edit` confirm
+with counts rather than the path: `Successfully wrote 49 lines (2,431 chars) in your workspace.` or `Successfully
+replaced 1 block (+2/-1 lines) in your workspace.`; on a machine the workspace phrase is dropped and `details.machine`
+records where it ran.
 
 Two results keep pi-durable's form. A call that had not started when you pressed Stop gets its result from the run,
 not from a tool, where no extension can change it: `Tool bash was aborted`, in the block. And a text that would be cut
@@ -306,10 +315,10 @@ request carries as the model's own tools, are named once with what each gives a 
 makes (`tools.read`; a plain `read(...)` is not defined there); every other harness tool has
 one line: its description's first sentence, then `→` and what a script's call resolves to (`string`, or the value's
 fields, as deep as fits in 160 characters; `same as <tool>` for a shape the tool above it in its group has shown). A
-script reads a tool's declaration with `describeTool(name)` before first using it, as tool search works in Claude Code
+script reads a tool's declaration with `await api(name)` before first using it, as tool search works in Claude Code
 and Codex. Declaring every tool in full made the prompt about
 7,000 tokens. MCP tools are left out
-of it, since a server can bring dozens; scripts find them with `searchTools()`. A tool registered after the prompt was rendered can
+of it, since a server can bring dozens; scripts find them with `await api("<server>")` or `await api({ query, namespace? })`. A tool registered after the prompt was rendered can
 be called at once and is found the same way. `src/fixed-prompt.ts` keeps the prompt, and
 `test/fixed-prompt.test.ts` checks both that every section is kept and that a change sends the same bytes.
 
@@ -444,7 +453,7 @@ conversation; the model is never sent them, so they cost no context and do not m
 All model-facing prompts and tool copy this harness authors — system prompts, user-prompt templates, XML wrappers,
 tool descriptions and short tool output notes — lives in `src/prompts.ts`. Tool descriptions inherited from pi-durable's coding and
 codemode tools are not duplicated there. MCP tool descriptions come from the server and are shown only in a
-script's on-demand `describeTool()`.
+script's on-demand `await api(name)`.
 
 ## Attachments
 
@@ -502,7 +511,9 @@ instead of inventing a result.
 
 The browser is for interaction, not reading. `web_fetch` is the cheap, stateless path and should be the default;
 use the browser when a page needs clicks, typing, JavaScript, a screenshot, or a short interactive test. A
-screenshot result is an image block; call `image(shot)` in the same codemode script to attach it.
+screenshot result is an image block; call `image(shot)` in the same codemode script to attach it. `browser_act`,
+`browser_snapshot`, `browser_screenshot` and `browser_close` take an optional `sessionId`, which defaults to the thread's
+newest open page; waits are passed to the page without a short clamp, bounded by the tool call's own timeout.
 
 Beyond CSS selectors, the agent can point as computer use does, attach files and keep downloads (`src/browser.ts`,
 `src/browser-files.ts`); nothing needs to be set up for it:
@@ -521,7 +532,7 @@ Beyond CSS selectors, the agent can point as computer use does, attach files and
   20 MB a file and 25 MB in one action: each is held whole in the harness on its way, four to five times over, and
   giving it to the page takes time (20 MB took 11.5 s on a browser beside the harness), so an attach waits 15 s and a
   second more for each MB. A link is attached as the file it names.
-- **Downloads.** What a page downloads during a `browser_act` call is saved in the workspace, in `downloads_dir`
+- **Downloads.** What a page downloads during a `browser_act` call is saved in the workspace, in `downloadsDir`
   (default `~/Downloads`), and the result lists each file's path, size, type and address. The bytes come over the
   browser's DevTools connection a megabyte at a time and are written through the workspace's environment; no folder is
   shared between containers. A response that is a file (an attachment, or a type a browser does not show: archives,
@@ -596,8 +607,8 @@ Scripts call every MCP tool. `exposure: "hidden"` (per server, or per tool with 
 patterns) makes a tool unreachable; `"codemode"` is the default.
 
 The system prompt names the configured servers with their `description`, as `~/.mcp.json` had them when the prompt was
-rendered (see [A fixed system prompt](#a-fixed-system-prompt)). Scripts find the tools with `searchTools()` and
-`describeNamespace("mcp__<server>")`. A successful connect installs the server's tools, callable at once. A server
+rendered (see [A fixed system prompt](#a-fixed-system-prompt)). Scripts find the tools with `await api("<server>")` and
+`await api({ query, namespace })`. A successful connect installs the server's tools, callable at once. A server
 that fails to connect, or drops later, is logged and reconnected in the background (after 5 s, 15 s, 1 min, then
 every 5 min); its tools appear once it is back.
 

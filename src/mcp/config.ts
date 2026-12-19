@@ -12,14 +12,14 @@ import type { FileSystem } from "@earendil-works/pi-durable/env";
 import { readOwnFile } from "../workspace.ts";
 import type { McpOAuthConfig } from "./oauth.ts";
 
-/** How the model reaches a server's tools: from codemode scripts (found with `searchTools()`), or not at all. */
+/** How the model reaches a server's tools: from codemode scripts (found with `api()`), or not at all. */
 export type McpExposure = "codemode" | "hidden";
 
 export interface McpServerConfig {
 	readonly url: string;
 	readonly headers?: Readonly<Record<string, string>>;
 	/** What the server offers, in a sentence: the system prompt lists it beside the server's name, and codemode's
-	 * `describeNamespace()` answers it. */
+	 * `api(name)` answers it. */
 	readonly description?: string;
 	/** Default: `codemode`. */
 	readonly exposure?: McpExposure;
@@ -174,7 +174,7 @@ export function validateMcpServerConfig(name: string, raw: unknown): McpServerCo
 		return `server "${name}": alwaysLoad must be a boolean`;
 	}
 	if (raw.alwaysLoad === true) {
-		return `server "${name}": alwaysLoad is not supported here: every MCP tool is called from codemode scripts and found with searchTools(); remove it`;
+		return `server "${name}": alwaysLoad is not supported here: every MCP tool is called from codemode scripts and found with api(); remove it`;
 	}
 	if (raw.oauth !== undefined) {
 		if (!isRecord(raw.oauth)) return `server "${name}": oauth must be an object`;

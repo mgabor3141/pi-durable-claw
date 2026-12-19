@@ -24,6 +24,7 @@ import {
 	browserAlreadyClosedNote,
 	browserCallTimedOut,
 	browserLoadFailed,
+	browserNoOpenPage,
 	browserNoSuchPage,
 	browserPageGone,
 	browserSnapshotPrompt,
@@ -129,6 +130,7 @@ export interface ViewSize {
 
 /** A screenshot, and for one of the view, the view's size and how much smaller the image is (1: not at all). */
 export interface BrowserScreenshot {
+	readonly sessionId: string;
 	readonly png: Buffer;
 	readonly view?: ViewSize & { readonly scale: number };
 }
@@ -299,7 +301,7 @@ export class BrowserSessions {
 		if (shared === undefined) throw new Error("This conversation is not a T3 thread, so it has no browser panel to open a page in.");
 		const session = this.adopt(conversationId, shared);
 		try {
-			if (options.waitMs !== undefined && options.waitMs > 0) await session.page.waitForTimeout(Math.min(options.waitMs, 10_000));
+			if (options.waitMs !== undefined && options.waitMs > 0) await session.page.waitForTimeout(options.waitMs);
 			const limit = snapshotLimit(options.maxChars);
 			// A tab that is still blank brought nothing: there is nothing to wait for.
 			const read = notLoaded(addressOf(session.page)) ? await this.reader(session.page, limit, { settleMs: 0 }) : await this.arrive(session, limit);
@@ -357,7 +359,7 @@ export class BrowserSessions {
 
 	async act(
 		conversationId: ConversationId,
-		sessionId: string,
+		sessionId: string | undefined,
 		actions: readonly BrowserAction[],
 		maxChars?: number,
 		workspace?: WorkspaceFiles,
@@ -415,7 +417,7 @@ export class BrowserSessions {
 		});
 	}
 
-	async read(conversationId: ConversationId, sessionId: string, maxChars?: number): Promise<BrowserSnapshot> {
+	async read(conversationId: ConversationId, sessionId?: string, maxChars?: number): Promise<BrowserSnapshot> {
 		return this.use(conversationId, sessionId, "browser_snapshot", (session) => this.snapshot(session, maxChars));
 	}
 
@@ -426,9 +428,9 @@ export class BrowserSessions {
 	 * (`pointIn`), since a model points at what it sees. The harness does not shrink it again
 	 * (`images.ts` only shrinks images over 2000x2000), and no model's provider does either.
 	 */
-	async screenshot(conversationId: ConversationId, sessionId: string, options: { view?: boolean } = {}): Promise<BrowserScreenshot> {
+	async screenshot(conversationId: ConversationId, sessionId?: string, options: { view?: boolean } = {}): Promise<BrowserScreenshot> {
 		return this.use(conversationId, sessionId, "browser_screenshot", async (session) => {
-			if (options.view !== true) return { png: await session.page.screenshot({ type: "png", fullPage: true }) };
+			if (options.view !== true) return { sessionId: session.id, png: await session.page.screenshot({ type: "png", fullPage: true }) };
 			const view = await viewOf(session);
 			const fitted = fitForModels(view.width, view.height);
 			// A hair under the size wanted: the browser rounds the image's size, and one pixel over would not fit.
@@ -441,26 +443,35 @@ export class BrowserSessions {
 			const png = Buffer.from(shot.data, "base64");
 			const drawn = imageSize(png);
 			session.shownView = { width: view.width, height: view.height, image: drawn ?? fitted };
-			return { png, view: { width: view.width, height: view.height, scale: drawn === undefined ? scale : Math.round((drawn.width / view.width) * 1000) / 1000 } };
+			return { sessionId: session.id, png, view: { width: view.width, height: view.height, scale: drawn === undefined ? scale : Math.round((drawn.width / view.width) * 1000) / 1000 } };
 		});
 	}
 
 	/** Close a page. Returns why it was gone already, when it was. */
-	async close(conversationId: ConversationId, sessionId: string): Promise<string | undefined> {
-		const session = this.sessions.get(sessionId);
+	async close(conversationId: ConversationId, sessionId?: string): Promise<string | undefined> {
+		const id = this.resolvePage(conversationId, sessionId);
+		const session = this.sessions.get(id);
 		if (session !== undefined && session.conversationId === conversationId) {
 			// Not in the page's queue: a page stuck in a call must still close.
 			await this.closeSession(session, BROWSER_GONE.closed);
 			return undefined;
 		}
-		const gone = this.gone.get(sessionId);
-		if (gone === undefined || gone.conversationId !== conversationId) throw new Error(this.missing(conversationId, sessionId));
+		const gone = this.gone.get(id);
+		if (gone === undefined || gone.conversationId !== conversationId) throw new Error(this.missing(conversationId, id));
 		return whyGone(gone);
 	}
 
 	/** The conversation's open pages, in the order they were opened. */
 	private pagesOf(conversationId: ConversationId): BrowserSession[] {
 		return [...this.sessions.values()].filter((session) => session.conversationId === conversationId);
+	}
+
+	/** The named page, or the newest open page when omitted; an error when the thread has none. */
+	private resolvePage(conversationId: ConversationId, sessionId: string | undefined): string {
+		if (sessionId !== undefined) return sessionId;
+		const newest = this.pagesOf(conversationId).at(-1);
+		if (newest === undefined) throw new Error(browserNoOpenPage());
+		return newest.id;
 	}
 
 	/** What to say about a page that is not there: what happened to it if it was this conversation's, or what is open. */
@@ -474,12 +485,13 @@ export class BrowserSessions {
 	 * Run one call on a page: after the calls made on it before, within the tool's time. The page outlives the call
 	 * whatever its end: only its own close ends it.
 	 */
-	private async use<T>(conversationId: ConversationId, sessionId: string, what: string, work: (session: BrowserSession) => Promise<T>): Promise<T> {
-		const session = this.sessions.get(sessionId);
-		if (session === undefined || session.conversationId !== conversationId) throw new Error(this.missing(conversationId, sessionId));
+	private async use<T>(conversationId: ConversationId, sessionId: string | undefined, what: string, work: (session: BrowserSession) => Promise<T>): Promise<T> {
+		const id = this.resolvePage(conversationId, sessionId);
+		const session = this.sessions.get(id);
+		if (session === undefined || session.conversationId !== conversationId) throw new Error(this.missing(conversationId, id));
 		const turn = session.queue.then(() => {
 			// It may have closed while this call waited its turn.
-			if (session.closed) throw new Error(this.missing(conversationId, sessionId));
+			if (session.closed) throw new Error(this.missing(conversationId, id));
 			session.touchShared();
 			return withTimeout(work(session), this.toolTimeoutMs, what);
 		});
@@ -491,7 +503,7 @@ export class BrowserSessions {
 			return await turn;
 		} catch (error) {
 			// Closed under the call (the user closed the tab, the browser went away): say that, not what Playwright says.
-			if (session.closed) throw new Error(this.missing(conversationId, sessionId));
+			if (session.closed) throw new Error(this.missing(conversationId, id));
 			if (error instanceof CallTimeout) throw new Error(browserCallTimedOut(what, error.ms));
 			throw error;
 		}
@@ -591,7 +603,7 @@ export class BrowserSessions {
 				await page.waitForSelector(action.selector, { timeout: action.timeoutMs ?? ACTION_TIMEOUT_MS });
 				return;
 			case "wait":
-				await page.waitForTimeout(Math.min(action.ms, 10_000));
+				await page.waitForTimeout(action.ms);
 				return;
 			case "evaluate": {
 				if (action.expression.length > MAX_MESSAGE_CHARS) throw new Error("expression is too long");
@@ -754,9 +766,11 @@ const ActionSchema = union([
 	object({ action: literal("press"), key: str({ minLength: 1, maxLength: 100 }), selector: opt(str({ minLength: 1, maxLength: 2_000 })), timeoutMs: opt(int({ minimum: 1, maximum: 60_000 })) }),
 	object({ action: literal("select"), selector: str({ minLength: 1, maxLength: 2_000 }), value: str({ maxLength: 2_000 }), timeoutMs: opt(int({ minimum: 1, maximum: 60_000 })) }),
 	object({ action: literal("wait_for"), selector: str({ minLength: 1, maxLength: 2_000 }), timeoutMs: opt(int({ minimum: 1, maximum: 60_000 })) }),
-	object({ action: literal("wait"), ms: int({ minimum: 0, maximum: 10_000 }) }),
+	object({ action: literal("wait"), ms: int({ minimum: 0 }) }),
 	object({ action: literal("evaluate"), expression: str({ minLength: 1, maxLength: MAX_MESSAGE_CHARS }) }),
-	object({ action: union([literal("back"), literal("forward"), literal("reload")]) }),
+	object({ action: literal("back") }),
+	object({ action: literal("forward") }),
+	object({ action: literal("reload") }),
 	object({
 		action: literal("click_at"),
 		x: coordinate(),
@@ -794,6 +808,7 @@ const SnapshotSchema = object({
 });
 
 const ScreenshotSchema = object({
+	sessionId: str(),
 	type: literal("image"),
 	data: str({ minLength: 1 }),
 	mimeType: literal("image/png"),
@@ -836,16 +851,16 @@ export function browserTools(late: { readonly previewBrowser?: SharedBrowserProv
 			description: BROWSER_OPEN_TOOL_DESCRIPTION,
 			parameters: object({
 				url: str({ minLength: 1, maxLength: 4_000 }),
-				wait_ms: opt(int({ minimum: 0, maximum: 10_000 })),
-				max_chars: opt(int({ minimum: 1, maximum: 100_000 })),
+				waitMs: opt(int({ minimum: 0 })),
+				maxChars: opt(int({ minimum: 1, maximum: 100_000 })),
 			}),
 			structuredOutputSchema: SnapshotSchema,
 			callers: ["tools"],
 			async execute(args, api) {
 				const snapshot = await sessions.open(api.conversationId, {
 					url: args.url,
-					...(args.wait_ms === undefined ? {} : { waitMs: args.wait_ms }),
-					...(args.max_chars === undefined ? {} : { maxChars: args.max_chars }),
+					...(args.waitMs === undefined ? {} : { waitMs: args.waitMs }),
+					...(args.maxChars === undefined ? {} : { maxChars: args.maxChars }),
 				});
 				return { output: [{ type: "text", text: browserSnapshotPrompt(snapshot) }], structuredOutput: snapshotStructured(snapshot), details: { sessionId: snapshot.sessionId } };
 			},
@@ -854,16 +869,16 @@ export function browserTools(late: { readonly previewBrowser?: SharedBrowserProv
 			name: "browser_act",
 			description: BROWSER_ACT_TOOL_DESCRIPTION,
 			parameters: object({
-				session_id: str({ minLength: 1, maxLength: 100 }),
+				sessionId: opt(str({ minLength: 1, maxLength: 100 })),
 				actions: arr(ActionSchema, { minItems: 1, maxItems: 20 }),
-				max_chars: opt(int({ minimum: 1, maximum: 100_000 })),
-				downloads_dir: opt(str({ minLength: 1, maxLength: 4_000 })),
+				maxChars: opt(int({ minimum: 1, maximum: 100_000 })),
+				downloadsDir: opt(str({ minLength: 1, maxLength: 4_000 })),
 			}),
 			structuredOutputSchema: SnapshotSchema,
 			callers: ["tools"],
 			async execute(args, api, context) {
 				const workspace = api.env === undefined ? undefined : { env: api.env, context };
-				const snapshot = await sessions.act(api.conversationId, args.session_id, args.actions as BrowserAction[], args.max_chars, workspace, args.downloads_dir);
+				const snapshot = await sessions.act(api.conversationId, args.sessionId, args.actions as BrowserAction[], args.maxChars, workspace, args.downloadsDir);
 				return { output: [{ type: "text", text: browserSnapshotPrompt(snapshot) }], structuredOutput: snapshotStructured(snapshot), details: { sessionId: snapshot.sessionId } };
 			},
 		}),
@@ -871,42 +886,42 @@ export function browserTools(late: { readonly previewBrowser?: SharedBrowserProv
 			name: "browser_snapshot",
 			description: BROWSER_SNAPSHOT_TOOL_DESCRIPTION,
 			parameters: object({
-				session_id: str({ minLength: 1, maxLength: 100 }),
-				max_chars: opt(int({ minimum: 1, maximum: 100_000 })),
+				sessionId: opt(str({ minLength: 1, maxLength: 100 })),
+				maxChars: opt(int({ minimum: 1, maximum: 100_000 })),
 			}),
 			structuredOutputSchema: SnapshotSchema,
 			callers: ["tools"],
 			async execute(args, api) {
-				const snapshot = await sessions.read(api.conversationId, args.session_id, args.max_chars);
+				const snapshot = await sessions.read(api.conversationId, args.sessionId, args.maxChars);
 				return { output: [{ type: "text", text: browserSnapshotPrompt(snapshot) }], structuredOutput: snapshotStructured(snapshot), details: { sessionId: snapshot.sessionId } };
 			},
 		}),
 		defineTool({
 			name: "browser_screenshot",
 			description: BROWSER_SCREENSHOT_TOOL_DESCRIPTION,
-			parameters: object({ session_id: str({ minLength: 1, maxLength: 100 }), view: opt(bool()) }),
+			parameters: object({ sessionId: opt(str({ minLength: 1, maxLength: 100 })), view: opt(bool()) }),
 			structuredOutputSchema: ScreenshotSchema,
 			outputLimits: { maxBytes: 4_500_000 },
 			callers: ["tools"],
 			async execute(args, api) {
-				const { png, view } = await sessions.screenshot(api.conversationId, args.session_id, { view: args.view === true });
+				const { png, view, sessionId } = await sessions.screenshot(api.conversationId, args.sessionId, { view: args.view === true });
 				if (png.length > MAX_SCREENSHOT_BYTES) throw new Error(`screenshot is too large (${png.length} bytes); the page is too tall`);
 				const data = png.toString("base64");
 				return {
 					output: [{ type: "text", text: view === undefined ? BROWSER_SCREENSHOT_NOTE : browserViewScreenshotNote(view) }],
-					structuredOutput: { type: "image", data, mimeType: "image/png", bytes: png.length, ...(view === undefined ? {} : { view: { width: view.width, height: view.height, scale: view.scale } }) },
-					details: { sessionId: args.session_id, bytes: png.length },
+					structuredOutput: { sessionId, type: "image", data, mimeType: "image/png", bytes: png.length, ...(view === undefined ? {} : { view: { width: view.width, height: view.height, scale: view.scale } }) },
+					details: { sessionId, bytes: png.length },
 				};
 			},
 		}),
 		defineTool({
 			name: "browser_close",
 			description: BROWSER_CLOSE_TOOL_DESCRIPTION,
-			parameters: object({ session_id: str({ minLength: 1, maxLength: 100 }) }),
+			parameters: object({ sessionId: opt(str({ minLength: 1, maxLength: 100 })) }),
 			structuredOutputSchema: object({ closed: bool() }),
 			callers: ["tools"],
 			async execute(args, api) {
-				const already = await sessions.close(api.conversationId, args.session_id);
+				const already = await sessions.close(api.conversationId, args.sessionId);
 				return { output: [{ type: "text", text: already === undefined ? BROWSER_CLOSED_NOTE : browserAlreadyClosedNote(already) }], structuredOutput: { closed: true } };
 			},
 		}),

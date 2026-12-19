@@ -3,7 +3,7 @@
 // was. The pages here are stand-ins and the reading is a stub; test/browser-page.test.ts reads real pages.
 import { describe, expect, it } from "vitest";
 import type { Page } from "playwright-core";
-import { BrowserSessions, type BrowserSessionsOptions, type SharedBrowserPage, type SharedBrowserProvider } from "../src/browser.ts";
+import { BrowserSessions, browserTools, type BrowserSessionsOptions, type SharedBrowserPage, type SharedBrowserProvider } from "../src/browser.ts";
 import type { PageRead } from "../src/browser-page.ts";
 import { summaryOf } from "../src/codemode-catalog.ts";
 import { BROWSER_NOTES, BROWSER_OPEN_TOOL_DESCRIPTION, browserSnapshotPrompt } from "../src/prompts.ts";
@@ -21,6 +21,8 @@ interface FakeTab {
 	/** The bridge was told the page is in use (`SharedBrowserPage.touch`). */
 	touches: number;
 	browserConnected: boolean;
+	/** Waits the page was asked for, in milliseconds. */
+	waits: number[];
 	emit(event: string, ...args: unknown[]): void;
 	/** How the next click behaves. */
 	click: () => Promise<void>;
@@ -39,6 +41,7 @@ function fakeBridge(): { provider: SharedBrowserProvider; tabs: FakeTab[]; opens
 			closes: 0,
 			touches: 0,
 			browserConnected: true,
+			waits: [],
 			click: async () => undefined,
 			emit: (event, ...args) => {
 				for (const handler of handlers.get(event) ?? []) handler(...args);
@@ -53,7 +56,10 @@ function fakeBridge(): { provider: SharedBrowserProvider; tabs: FakeTab[]; opens
 			},
 			url: () => tab.url,
 			context: () => ({ browser: () => ({ isConnected: () => tab.browserConnected }) }),
-			waitForTimeout: async () => undefined,
+			waitForTimeout: async (ms: number) => {
+				tab.waits.push(ms);
+			},
+			screenshot: async () => Buffer.from("png"),
 			click: () => tab.click(),
 			fill: async () => {
 				throw new Error("fill timeout");
@@ -298,7 +304,64 @@ describe("a thread's browser pages", () => {
 		sessions.useShared(provider);
 		await sessions.open(THREAD, { url: "https://fast.example/" });
 	});
+	it("defaults sessionId to the newest open page of the thread, and says browser_open first when there is none", async () => {
+		const bridge = fakeBridge();
+		const { sessions } = sessionsOn(bridge);
+		await expect(sessions.read(THREAD)).rejects.toThrow("This thread has no browser page open: call browser_open first.");
+		await sessions.open(THREAD, { url: "https://a.example/" });
+		await sessions.open(OTHER_THREAD, { url: "https://other.example/" });
+		await sessions.open(THREAD, { url: "https://b.example/" });
+		expect((await sessions.read(THREAD)).sessionId).toBe("tab3");
+		expect((await sessions.act(THREAD, undefined, [{ action: "wait", ms: 1 }])).sessionId).toBe("tab3");
+		expect((await sessions.screenshot(THREAD)).sessionId).toBe("tab3");
+		expect(await sessions.close(THREAD)).toBeUndefined();
+		expect(bridge.tabs[2]!.closes).toBe(1);
+		expect((await sessions.read(THREAD)).sessionId).toBe("tab1");
+	});
+
+	it("passes waits through without a 10-second clamp", async () => {
+		const bridge = fakeBridge();
+		const { sessions } = sessionsOn(bridge);
+		await sessions.open(THREAD, { url: "https://example.com/", waitMs: 60_000 });
+		await sessions.act(THREAD, "tab1", [{ action: "wait", ms: 45_000 }]);
+		expect(bridge.tabs[0]!.waits).toEqual([60_000, 45_000]);
+	});
 });
+
+describe("browser tool schemas", () => {
+	type JsonSchema = {
+		properties?: Record<string, JsonSchema>;
+		required?: string[];
+		items?: JsonSchema;
+		anyOf?: JsonSchema[];
+		maximum?: number;
+		const?: string;
+	};
+	it("uses camelCase parameters, makes sessionId optional, and keeps back, forward and reload as separate branches", () => {
+		const tools = browserTools();
+		const tool = (name: string) => tools.find((candidate) => candidate.name === name)!;
+		const params = (name: string) => tool(name).parameters as unknown as JsonSchema;
+		expect(Object.keys(params("browser_open").properties ?? {})).toEqual(expect.arrayContaining(["url", "waitMs", "maxChars"]));
+		expect(params("browser_open").properties!.waitMs).not.toHaveProperty("maximum");
+		const act = params("browser_act");
+		expect(Object.keys(act.properties ?? {})).toEqual(expect.arrayContaining(["sessionId", "actions", "maxChars", "downloadsDir"]));
+		expect(act.required ?? []).not.toContain("sessionId");
+		const branches = act.properties!.actions.items!.anyOf!;
+		expect(branches.length).toBeGreaterThan(0);
+		expect(branches.every((branch) => typeof branch.properties?.action?.const === "string")).toBe(true);
+		for (const action of ["back", "forward", "reload"]) expect(branches.some((branch) => branch.properties?.action?.const === action)).toBe(true);
+		expect(branches.find((branch) => branch.properties?.action?.const === "wait")?.properties?.ms).not.toHaveProperty("maximum");
+		for (const name of ["browser_snapshot", "browser_screenshot", "browser_close"]) {
+			expect(params(name).properties).toHaveProperty("sessionId");
+			expect(params(name).required ?? []).not.toContain("sessionId");
+		}
+		expect((tool("browser_screenshot").structuredOutputSchema as unknown as JsonSchema).properties).toHaveProperty("sessionId");
+		for (const name of ["browser_open", "browser_act", "browser_snapshot", "browser_screenshot", "browser_close"]) {
+			expect(Object.keys(params(name).properties ?? {}).some((key) => key.includes("_"))).toBe(false);
+		}
+	});
+});
+
 
 describe("what the model is told about the browser", () => {
 	it("the catalog's one line says that a new tab does not replace the others", () => {

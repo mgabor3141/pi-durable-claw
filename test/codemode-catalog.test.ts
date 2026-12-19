@@ -1,5 +1,5 @@
 // The `codemode` section as a catalog (`codemode-catalog.ts`): every tool on one line, the model's own tools
-// (read/write/edit/bash) named once, the rest's declarations from `describeTool()`. The section was about 26,000 characters, nine tenths of the prompt.
+// (read/write/edit/bash) named once, the rest's declarations from `api()`. The section was about 26,000 characters, nine tenths of the prompt.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -158,17 +158,17 @@ describe("shownShape", () => {
 	});
 
 	it("is { … } when even the top-level names do not fit, and points to the declaration", () => {
-		expect(shownShape(object(fields("aLongFieldName", 15)))).toBe("{ … }: describeTool shows its fields");
-		expect(shownShape({ anyOf: [object(fields("aLongFieldName", 15)), object(fields("anotherLongName", 15))] })).toBe("{ … }: describeTool shows its fields");
+		expect(shownShape(object(fields("aLongFieldName", 15)))).toBe("{ … }: api(name) shows its fields");
+		expect(shownShape({ anyOf: [object(fields("aLongFieldName", 15)), object(fields("anotherLongName", 15))] })).toBe("{ … }: api(name) shows its fields");
 		// A list is not an object: its declaration shows its type, and a union's too.
-		expect(shownShape({ type: "array", items: object(fields("aLongFieldName", 15)) })).toBe("{ … }[]: describeTool shows its type");
-		expect(shownShape({ anyOf: [object(fields("aLongFieldName", 15)), string] })).toBe("{ … } | string: describeTool shows its type");
+		expect(shownShape({ type: "array", items: object(fields("aLongFieldName", 15)) })).toBe("{ … }[]: api(name) shows its type");
+		expect(shownShape({ anyOf: [object(fields("aLongFieldName", 15)), string] })).toBe("{ … } | string: api(name) shows its type");
 	});
 
 	it("caps a shape that is not an object too, without saying it has fields", () => {
-		expect(shownShape({ enum: Array.from({ length: 500 }, (_, index) => `value-${index}`) })).toBe("describeTool shows its type");
-		expect(shownShape({ const: "x".repeat(300) })).toBe("describeTool shows its type");
-		expect(shownShape({ type: "array", prefixItems: Array.from({ length: 100 }, () => ({ type: "number" })), items: false })).toBe("describeTool shows its type");
+		expect(shownShape({ enum: Array.from({ length: 500 }, (_, index) => `value-${index}`) })).toBe("api(name) shows its type");
+		expect(shownShape({ const: "x".repeat(300) })).toBe("api(name) shows its type");
+		expect(shownShape({ type: "array", prefixItems: Array.from({ length: 100 }, () => ({ type: "number" })), items: false })).toBe("api(name) shows its type");
 	});
 
 	it("draws a runaway schema in bounded time, and one it cannot draw loses its own shape, not the section", { timeout: 20_000 }, () => {
@@ -180,11 +180,11 @@ describe("shownShape", () => {
 		// Lists nested 20,000 deep overflowed the stack.
 		let deep: unknown = string;
 		for (let index = 0; index < 20_000; index++) deep = { type: "array", items: deep };
-		expect(shownShape(deep)).toBe("describeTool shows its type");
+		expect(shownShape(deep)).toBe("api(name) shows its type");
 		const broken = { type: "object", get properties(): never { throw new Error("a schema that cannot be read") } };
 		const extensions = [defineExtension({ name: "odd", tools: [tool("good", "Good."), tool("deep", "Deep.", { structuredOutputSchema: deep as object }), tool("broken", "Broken.", { structuredOutputSchema: broken }), tool("after", "After.")] })];
 		const section = catalogSection(extensions.flatMap((extension) => extension.tools ?? []), extensions)!;
-		expect(section).toContain("- good: Good. → string\n- deep: Deep. → describeTool shows its type\n- broken: Broken. → describeTool shows its type\n- after: After. → string");
+		expect(section).toContain("- good: Good. → string\n- deep: Deep. → api(name) shows its type\n- broken: Broken. → api(name) shows its type\n- after: After. → string");
 	});
 
 	it("leaves the line of a tool whose cut shape matches another's its own: same as compares whole shapes", () => {
@@ -192,7 +192,7 @@ describe("shownShape", () => {
 		const other = object(fields("anotherLongName", 15));
 		const extensions = [defineExtension({ name: "long", tools: [tool("one", "One.", { structuredOutputSchema: one }), tool("other", "Other.", { structuredOutputSchema: other }), tool("again", "Again.", { structuredOutputSchema: one })] })];
 		const section = catalogSection(extensions.flatMap((extension) => extension.tools ?? []), extensions)!;
-		expect(section).toContain("- one: One. → { … }: describeTool shows its fields\n- other: Other. → { … }: describeTool shows its fields\n- again: Again. → same as one");
+		expect(section).toContain("- one: One. → { … }: api(name) shows its fields\n- other: Other. → { … }: api(name) shows its fields\n- again: Again. → same as one");
 	});
 });
 
@@ -215,7 +215,7 @@ describe("catalogSection", () => {
 		];
 		const section = catalogSection(extensions.flatMap((extension) => extension.tools ?? []), extensions)!;
 		// What a script gets is said of the call it makes: a plain `bash(...)` is not defined in a script.
-		expect(section).toContain("Your own tools `bash` and `read` are not listed: scripts call them too, with the same arguments. In a script, `tools.bash` gives { output, exitCode, truncated, fullOutputPath? } (a nonzero exit resolves too: check exitCode); `tools.read` gives { type: \"text\", text } or an image block (show it with image()).");
+		expect(section).toContain("Your own tools `bash` and `read` are not listed: scripts call them as `tools.bash(args)` and `tools.read(args)`, with the same arguments. In a script, `tools.bash` gives { output, exitCode, truncated, fullOutputPath? } (a nonzero exit resolves too: check exitCode); `tools.read` gives { type: \"text\", text } or an image block (show it with image()).");
 		expect(section).not.toMatch(/`(?:bash|read)` gives/u);
 		expect(section).not.toContain("- bash:");
 		expect(section).not.toContain("Execute a bash command.");
@@ -288,13 +288,13 @@ it("ends each line of the harness's tools with what a script's call resolves to"
 		`- browser_open: Open a page in a new tab of the user's browser, beside the tabs already open, for clicking, typing, JavaScript, or a screenshot. → ${page}`,
 		"- browser_act: Run actions in an open browser page, by CSS selector or at a point of the view, attach workspace files to it, then return the page text; files it downloads are saved in the workspace. → same as browser_open",
 		"- browser_snapshot: Read the current page text, title, URL, and console messages from an open browser page. → same as browser_open",
-		'- browser_screenshot: Take a PNG screenshot of the whole page, or with view: true of only the view, whose points browser_act can click, and return an image block; call image(shot) in the same script to attach it. → { type: "image", data, mimeType: "image/png", bytes, view?: { width, height, scale } }',
+		'- browser_screenshot: Take a PNG screenshot of the whole page, or with view: true of only the view, whose points browser_act can click, and return an image block; call image(shot) in the same script to attach it. → { sessionId, type: "image", data, mimeType: "image/png", bytes, view?: { width, height, scale } }',
 		"- browser_close: Close an open browser page and its tab in the T3 Browser panel. → { closed }",
 		"- summarize: Summarize or extract from a workspace file or supplied text in one model call. → string",
 	]);
 });
 
-it("the harness's prompt is the catalog, fixed for the thread, describeTool() gives a listed tool's declaration, and describeNamespace() a declared namespace", { timeout: 60_000 }, async () => {
+it("the harness's prompt is the catalog, fixed for the thread, api() gives a listed tool's declaration, and api() a declared namespace", { timeout: 60_000 }, async () => {
 	const dir = await mkdtemp(join(tmpdir(), "claw-catalog-"));
 	dirs.push(dir);
 	const registry = createRegistry();
@@ -313,7 +313,7 @@ it("the harness's prompt is the catalog, fixed for the thread, describeTool() gi
 		return reply;
 	};
 	faux.setResponses([
-		record(fauxAssistantMessage([fauxToolCall("codemode", { code: 'return [await describeTool("ssh"), JSON.stringify(await describeNamespace("thread"))].join("\\n");' } as never, { id: "c1" })], { stopReason: "toolUse" })),
+		record(fauxAssistantMessage([fauxToolCall("codemode", { code: 'return [await api("ssh"), await api("thread")].join("\\n");' } as never, { id: "c1" })], { stopReason: "toolUse" })),
 		record(fauxAssistantMessage("described")),
 	]);
 	const harness = await Harness.open(await openNodeSqliteStorage(join(dir, "durable.db")), { models, registry, env: () => new NodeExecutionEnv({ cwd: dir }) }, ctx);
@@ -339,8 +339,7 @@ it("the harness's prompt is the catalog, fixed for the thread, describeTool() gi
 		expect(described).toContain("No terminal, no stdin");
 		expect(described).toContain("host: string");
 		expect(first).toContain("## thread");
-		expect(described, "describeNamespace() knows the namespace the extension declares").toContain('{"name":"thread","description":"Other agents\' threads');
-		expect(described).toContain('"tools":["thread_wait"]');
+		expect(described, "api() knows the namespace the extension declares").toContain("tools.thread_wait");
 	} finally {
 		await harness.close(ctx);
 	}

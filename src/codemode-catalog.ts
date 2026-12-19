@@ -1,6 +1,6 @@
 /**
  * The `codemode` prompt section as a catalog: every tool a script can call on one line, a few in full, the rest's details
- * on demand with `describeTool(name)`.
+ * on demand with `api(name)`.
  *
  * pi-durable's section declares tools in full until a token budget runs out, cheapest first, and leaves the others
  * unnamed; `inlineBudget` now defaults to 0, so its declarations come from `api()` instead. claw passes an unlimited
@@ -9,7 +9,7 @@
  * (a catalog of names and one line, then the full definition on demand).
  *
  * - Tools the model also calls directly (`read`, `write`, `edit`, `bash`): not repeated, since their definitions are
- *   in the request already; one sentence says scripts call them too, with the same arguments, and what each returns.
+ *   in the request already; one sentence says scripts call them as `tools.<name>(args)`, with the same arguments, and what each returns.
  *   What each returns is said of the call a script makes, `tools.read`: said of the plain name, it reads as if a
  *   script could call `read(...)`, which fails ("read is not defined").
  * - Every other tool: `- <name>: <first sentence of its description> → <what the call resolves to>`, grouped by the
@@ -17,9 +17,9 @@
  *   The arrow says what a script gets back, `string` or an object's fields (`shapeOf`), because the first sentence does
  *   not: it says what the tool does for the model ("return its complete main-content Markdown"), and an agent that went
  *   by it wrote `String(await tools.web_fetch({ url }))` and got `[object Object]`; the declaration, which said object,
- *   was never read. Limits and descriptions stay out: the line is about the shape, and `describeTool()` has the rest.
+ *   was never read. Limits and descriptions stay out: the line is about the shape, and `api(name)` has the rest.
  *   A tool whose shape a tool above it in its group has shown says `same as <that tool>` instead, where that is shorter.
- * - Deferred tools (MCP servers') stay out, as in pi-durable: `searchTools()` finds them, and the `mcp-servers`
+ * - Deferred tools (MCP servers') stay out, as in pi-durable: `api()` finds them, and the `mcp-servers`
  *   section names the servers. pi-durable's section names every declared namespace, also an MCP server's without
  *   listed tools; here they are not repeated, since `mcp-servers` names them.
  *
@@ -41,8 +41,8 @@ const SCRIPT_RESULTS: Readonly<Record<string, string>> = {
 const INTERNAL_PREFIX = "pi.codemode.";
 const SUMMARY_MAX = 200;
 
-const HEADER = "Tools scripts can call, as `await tools.<name>(args)`, one line each: before you first call one, `await describeTool(name)` gives its description and TypeScript declaration.";
-const MCP_LINE = "MCP tools are not listed: `searchTools(query)` and `describeNamespace(name)` find them.";
+const HEADER = "Tools scripts can call, as `await tools.<name>(args)`, one line each: before you first call one, `await api(name)` gives its description and TypeScript declaration; `await api({ query, namespace? })` searches for one by what it does.";
+const MCP_LINE = "MCP tools are not listed: `await api(\"<server>\")` lists a server's tools, and `await api({ query, namespace? })` searches them.";
 
 /** Whether the model is offered the tool too (pi-durable's default `callers` is both). */
 const direct = (tool: ToolRegistration) => tool.callers === undefined || tool.callers.includes("model");
@@ -53,12 +53,14 @@ function directLine(tools: readonly ToolRegistration[]): string | undefined {
 	const names = tools.map((tool) => `\`${toCodemodeIdentifier(tool.name)}\``);
 	const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 	const results = tools.flatMap((tool) => (SCRIPT_RESULTS[tool.name] === undefined ? [] : [`\`tools.${toCodemodeIdentifier(tool.name)}\` gives ${SCRIPT_RESULTS[tool.name]}`]));
-	return `Your own tools ${list} are not listed: scripts call them too, with the same arguments.${results.length === 0 ? "" : ` In a script, ${results.join("; ")}.`}`;
+	const calls = tools.map((tool) => `\`tools.${toCodemodeIdentifier(tool.name)}(args)\``);
+	const callList = calls.length === 1 ? calls[0] : `${calls.slice(0, -1).join(", ")} and ${calls.at(-1)}`;
+	return `Your own tools ${list} are not listed: scripts call them as ${callList}, with the same arguments.${results.length === 0 ? "" : ` In a script, ${results.join("; ")}.`}`;
 }
 
 /** The codemode tool's sentence about the section, and the catalog's. */
 const SECTION_SENTENCE = "the tools and namespaces in the `codemode` section.";
-const CATALOG_SENTENCE = "the `codemode` section of the system prompt lists the tools scripts can call, one line each, besides your own tools, which scripts call too; `describeTool(name)` gives a tool's declaration.";
+const CATALOG_SENTENCE = "the `codemode` section of the system prompt lists the tools scripts can call, one line each, besides your own tools, which scripts call as `tools.<name>(args)`; `await api(name)` gives a tool's declaration, and `await api({ query })` searches.";
 
 /** A description's first sentence, on one line: what the catalog says about a tool. */
 export function summaryOf(description: string): string {
@@ -89,7 +91,7 @@ const PLAIN = new Set(["string", "number", "boolean", "null", "object", "unknown
 /**
  * What a script's call resolves to, in short, as TypeScript reads: `string` for a tool without an output schema (its
  * text), else the value's field names (`?` when optional), with the shape of fields that are objects, lists, unions or
- * constants, down to `depth` levels below the top. Limits and descriptions stay in `describeTool()`. Local `$ref`s
+ * constants, down to `depth` levels below the top. Limits and descriptions stay in `api(name)`. Local `$ref`s
  * resolve against `root`, by pointer (`#/$defs/Node`) or by `$id` (pi-schema's `recursive()`). A tree's node is shown
  * again in its children, a level down each time; a schema met again inside itself at the same level (a list of itself,
  * a union with itself) would never end, and is `unknown`. Past VISITS schemas, what is left is `unknown` too.
@@ -138,7 +140,7 @@ const SHAPE_MAX = 160;
 const VISITS = 3_000;
 
 /** A shape that cannot be shown on a line: too long even cut, or one this cannot draw. */
-const UNSHOWN = "describeTool shows its type";
+const UNSHOWN = "api(name) shows its type";
 
 /**
  * A tool's shape on its line: as many levels down as fit in SHAPE_MAX, then the top-level field names; then objects as
@@ -153,7 +155,7 @@ export function shownShape(schema: unknown): string {
 			if (shape.length <= SHAPE_MAX) return shape;
 		}
 		const outline = shapeOf(schema, schema, -1);
-		if (outline.length <= SHAPE_MAX) return `${outline}: describeTool shows its ${outline === "{ … }" ? "fields" : "type"}`;
+		if (outline.length <= SHAPE_MAX) return `${outline}: api(name) shows its ${outline === "{ … }" ? "fields" : "type"}`;
 	} catch {
 		// UNSHOWN below.
 	}

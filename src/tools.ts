@@ -17,11 +17,63 @@ import { UNKNOWN_SIZE_MAX_BYTES, readRegularFile } from "./workspace.ts";
 export function workspaceTools(images?: ImageProcessor): ToolRegistration[] {
 	return [
 		readTool(images),
-		createWriteTool(),
-		createEditTool(),
+		writeTool(),
+		editTool(),
 		createBashTool(),
 		sshTool(),
 	];
+}
+
+/** Count of lines in text: a trailing newline ends the last line, it does not start an empty one. */
+function lineCount(content: string): number {
+	return content === "" ? 0 : content.split("\n").length - (content.endsWith("\n") ? 1 : 0);
+}
+
+/** Thousands as commas, independent of the host's locale. */
+function grouped(count: number): string {
+	return count.toLocaleString("en-US");
+}
+
+/** The write confirmation: how many lines and characters, and where. */
+function writeMessage(content: string): string {
+	const lines = lineCount(content);
+	const chars = content.length;
+	return "Successfully wrote " + grouped(lines) + (lines === 1 ? " line" : " lines") + " (" + grouped(chars) + (chars === 1 ? " char" : " chars") + ") in your workspace.";
+}
+
+/** The edit confirmation: blocks changed and added/removed lines, counted from pi-durable's diff. */
+function editMessage(blocks: number, added: number, removed: number): string {
+	return "Successfully replaced " + grouped(blocks) + (blocks === 1 ? " block" : " blocks") + " (+" + grouped(added) + "/-" + grouped(removed) + " lines) in your workspace.";
+}
+
+/** `write`: pi-durable's write, with the confirmation counting lines and characters instead of repeating the path. */
+export function writeTool(): ToolRegistration {
+	const write = createWriteTool();
+	return {
+		...write,
+		async execute(args: { path: string; content: string }, api, context) {
+			const result = await write.execute(args as never, api, context);
+			if (result.isError === true) return result;
+			return { ...result, output: [{ type: "text" as const, text: writeMessage(args.content) }] };
+		},
+	} as ToolRegistration;
+}
+
+/** `edit`: pi-durable's edit, with the confirmation counting blocks and changed lines instead of repeating the path. */
+export function editTool(): ToolRegistration {
+	const edit = createEditTool();
+	return {
+		...edit,
+		async execute(args: { path: string; edits: readonly unknown[] }, api, context) {
+			const result = await edit.execute(args as never, api, context);
+			if (result.isError === true) return result;
+			const diff = (result.details as { diff?: unknown } | undefined)?.diff;
+			const lines = typeof diff === "string" ? diff.split("\n") : [];
+			const added = lines.filter((line) => line.startsWith("+")).length;
+			const removed = lines.filter((line) => line.startsWith("-")).length;
+			return { ...result, output: [{ type: "text" as const, text: editMessage(args.edits.length, added, removed) }] };
+		},
+	} as ToolRegistration;
 }
 
 /**

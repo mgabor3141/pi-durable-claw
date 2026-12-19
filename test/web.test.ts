@@ -148,6 +148,13 @@ describe("tool registration", () => {
 		expect(webTools({ readerUrl: READER }).map((tool) => tool.name)).toEqual(["web_fetch"]);
 	});
 
+	it("names web_search's parameters in camelCase", () => {
+		const search = webTools({ searxngUrl: SEARXNG }).find((tool) => tool.name === "web_search")!;
+		const properties = (search.parameters as unknown as { properties?: Record<string, unknown> }).properties;
+		expect(Object.keys(properties ?? {})).toEqual(expect.arrayContaining(["query", "maxResults", "timeRange"]));
+		expect(Object.keys(properties ?? {})).not.toEqual(expect.arrayContaining(["max_results", "time_range"]));
+	});
+
 	it("reads its services from the environment: unset or empty is off, a malformed URL fails loudly", () => {
 		expect(webConfig({})).toEqual({});
 		expect(webConfig({ SEARXNG_URL: "", READER_URL: "  " })).toEqual({});

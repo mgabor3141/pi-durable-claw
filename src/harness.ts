@@ -18,6 +18,7 @@ import { workspaceTools } from "./tools.ts";
 import { machineGate, type Machines, machineTools, onMachine } from "./machines.ts";
 import { imageFitExtension } from "./images.ts";
 import { directCallsExtension } from "./direct-calls.ts";
+import { toolResultsExtension } from "./tool-results.ts";
 import { webTools, type WebConfig } from "./web.ts";
 import { summarizeTools } from "./summarize.ts";
 import { workspaceEnv, type WorkspaceConnection, WORKSPACE_HOME } from "./workspace.ts";
@@ -100,8 +101,8 @@ const machineAware = (tool: ToolRegistration, machines: Machines): ToolRegistrat
  * `ExecutionEnv`, i.e. pi-env SSH to the workspace container) are the model's as well as the scripts'; the rest
  * (`ssh`, the `extraTools`, the web, browser, machine, summarize and secrets tools) have `callers: ["tools"]`, so only
  * codemode scripts call them. The codemode section is a catalog (`codemode-catalog.ts`): every one of them on one line,
- * `read`/`write`/`edit`/`bash` in full, the rest's declarations from `describeTool()`; MCP tools, which the MCP manager
- * registers, are left out of it and found with `searchTools()`. The system prompt is fixed for a thread
+ * `read`/`write`/`edit`/`bash` in full, the rest's declarations from `api(name)`; MCP tools, which the MCP manager
+ * registers, are left out of it and found with `api()`. The system prompt is fixed for a thread
  * (`fixed-prompt.ts`).
  */
 export function harnessExtensions(options: HarnessExtensionOptions = {}): readonly Extension[] {
@@ -237,6 +238,8 @@ export async function openHarness(
 	for (const extension of harnessExtensions(options)) registry.install(extension);
 	// A direct call to a tool only scripts call is answered with the script that calls it (`direct-calls.ts`).
 	registry.install(directCallsExtension(registry));
+	// Validation failures carry the expected signature instead of the arguments, and open schemas warn about ignored fields.
+	registry.install(toolResultsExtension(registry));
 	options.onRegistry?.(registry);
 	const storage = await openNodeSqliteStorage(options.storagePath);
 	return Harness.open(

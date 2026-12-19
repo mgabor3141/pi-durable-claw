@@ -293,8 +293,8 @@ function searchTool(searxngUrl: string): ToolRegistration {
 			description: WEB_SEARCH_TOOL_DESCRIPTION,
 			parameters: object({
 				query: str({ minLength: 1, maxLength: 2_000 }),
-				max_results: opt(int({ minimum: 1, maximum: MAX_RESULTS })),
-				time_range: opt(union([literal("day"), literal("week"), literal("month"), literal("year")])),
+				maxResults: opt(int({ minimum: 1, maximum: MAX_RESULTS })),
+				timeRange: opt(union([literal("day"), literal("week"), literal("month"), literal("year")])),
 			}),
 			structuredOutputSchema: object({
 				query: str(),
@@ -310,7 +310,7 @@ function searchTool(searxngUrl: string): ToolRegistration {
 			}),
 			callers: ["tools"],
 			async execute(args, _api, context) {
-				const output = await searchWeb(searxngUrl, args.query, { maxResults: args.max_results, timeRange: args.time_range, signal: context.abortSignal });
+				const output = await searchWeb(searxngUrl, args.query, { maxResults: args.maxResults, timeRange: args.timeRange, signal: context.abortSignal });
 				const text = headed(args.query, JSON.stringify(output.results, null, 2));
 				return { output: [{ type: "text", text }], structuredOutput: output as unknown as JsonValue };
 			},

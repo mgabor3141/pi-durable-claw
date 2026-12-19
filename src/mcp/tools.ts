@@ -192,7 +192,7 @@ export function createMcpToolRegistration(options: McpToolOptions): ToolRegistra
 		description,
 		parameters: toParameters(tool.inputSchema),
 		structuredOutputSchema: createMcpResultSchema(tool.outputSchema),
-		// Only scripts call it, and `deferred` keeps it out of the codemode section's listing: `searchTools()` finds it.
+		// Only scripts call it, and `deferred` keeps it out of the codemode section's listing: `api()` finds it.
 		callers: ["tools"],
 		deferred: true,
 		replay: "unsafe",
