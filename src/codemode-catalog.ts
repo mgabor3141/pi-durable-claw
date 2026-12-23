@@ -26,8 +26,8 @@
  * The section is rendered once per thread, like the rest of the prompt (`fixed-prompt.ts`), so this extension must come
  * before `fixedPromptExtension` among the selected extensions: wraps apply in that order, the first innermost.
  */
-import { defineExtension, wrapSection, type Extension, type ToolNamespace, type ToolRegistration, type Wrap } from "@earendil-works/pi-durable";
-import { CODEMODE_TOOL_NAME, namespacesOf } from "@earendil-works/pi-durable/codemode";
+import { defineExtension, wrapSection, type Extension, type ToolNamespace, type ToolRegistration } from "@earendil-works/pi-durable";
+import { namespacesOf } from "@earendil-works/pi-durable/codemode";
 import { resolveSchemaRef, toCodemodeIdentifier } from "@earendil-works/pi-codemode/declarations";
 
 /** What a script gets from each tool the model also calls directly, where it differs from what the model sees. */
@@ -57,10 +57,6 @@ function directLine(tools: readonly ToolRegistration[]): string | undefined {
 	const callList = calls.length === 1 ? calls[0] : `${calls.slice(0, -1).join(", ")} and ${calls.at(-1)}`;
 	return `Your own tools ${list} are not listed: scripts call them as ${callList}, with the same arguments.${results.length === 0 ? "" : ` In a script, ${results.join("; ")}.`}`;
 }
-
-/** The codemode tool's sentence about the section, and the catalog's. */
-const SECTION_SENTENCE = "the tools and namespaces in the `codemode` section.";
-const CATALOG_SENTENCE = "the `codemode` section of the system prompt lists the tools scripts can call, one line each, besides your own tools, which scripts call as `tools.<name>(args)`; `await api(name)` gives a tool's declaration, and `await api({ query })` searches.";
 
 /** A description's first sentence, on one line: what the catalog says about a tool. */
 export function summaryOf(description: string): string {
@@ -252,23 +248,13 @@ export function catalogSection(callable: readonly ToolRegistration[], extensions
 }
 
 /**
- * The catalog: wraps the `codemode` section (and the codemode tool's sentence about it). Select it before
- * `fixedPromptExtension`, so the fixed prompt keeps what this renders.
+ * The catalog: wraps the `codemode` section. The codemode tool's own description already points at the section and
+ * `api()`, so leave it to upstream rather than rewriting exact wording. Select this before `fixedPromptExtension`, so
+ * the fixed prompt keeps what it renders.
  */
 export function codemodeCatalogExtension(): Extension {
-	const tool: Wrap = {
-		kind: "tool",
-		tool: CODEMODE_TOOL_NAME,
-		wrap: (codemode: ToolRegistration) => {
-			if (!codemode.description.includes(SECTION_SENTENCE)) throw new Error(`codemode catalog: the codemode tool's description no longer says "${SECTION_SENTENCE}"`);
-			return { ...codemode, description: codemode.description.replace(SECTION_SENTENCE, CATALOG_SENTENCE) };
-		},
-	};
 	return defineExtension({
 		name: "codemode-catalog",
-		wraps: [
-			wrapSection("codemode", (section) => ({ ...section, render: (input) => catalogSection(input.agent.callable, input.agent.extensions) })),
-			tool,
-		],
+		wraps: [wrapSection("codemode", (section) => ({ ...section, render: (input) => catalogSection(input.agent.callable, input.agent.extensions) }))],
 	});
 }

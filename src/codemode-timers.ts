@@ -30,9 +30,8 @@ const TIMER_NAMES = ["setTimeout", "clearTimeout", "setInterval", "clearInterval
 const NAMED = new RegExp(`\\b(?:${TIMER_NAMES.join("|")})\\b`, "u");
 const DECLARED = new RegExp(`\\b(?:function\\*?|const|let|var|class)\\s+(?:${TIMER_NAMES.join("|")})\\b`, "u");
 
-/** The anchor the codemode tool's description ends its environment sentence with, and what timers add. */
-const NO_TIMERS = "Also: `console.log()`";
-const WITH_TIMERS = "No Node, file system, or network. `setTimeout` and `setInterval` wait in real time; a timer still pending when the script ends is cancelled.";
+/** Appended to the codemode tool's description, without matching or replacing upstream wording. */
+const TIMER_NOTE = "Also available in scripts: `setTimeout` and `setInterval` wait in real time; a timer still pending when the script ends is cancelled.";
 
 /** Resolves at `deadline` (ms since the epoch), or rejects when the call is stopped. */
 export function timerGlobal(): CodemodeGlobal {
@@ -126,12 +125,11 @@ export function codemodeTimersExtension(): Extension {
 		kind: "tool",
 		tool: CODEMODE_TOOL_NAME,
 		wrap: (tool: ToolRegistration) => {
-			if (!tool.description.includes(NO_TIMERS)) throw new Error(`codemode timers: the codemode tool's description no longer says "${NO_TIMERS}"`);
 			const execute: ToolRegistration["execute"] = (args, api, context) => {
 				const input = args as { code?: unknown };
 				return tool.execute((typeof input.code === "string" ? { ...input, code: withTimers(input.code) } : args) as never, api, context);
 			};
-			return { ...tool, description: tool.description.replace(NO_TIMERS, `${WITH_TIMERS}\n\n${NO_TIMERS}`), execute };
+			return { ...tool, description: `${tool.description}\n\n${TIMER_NOTE}`, execute };
 		},
 	};
 	return { name: "codemode-timers", wraps: [wrap] };

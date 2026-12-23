@@ -61,10 +61,11 @@ describe("withTimers", () => {
 		expect(withTimers("function clearTimeout() {}\nsetTimeout(() => 1);")).toBe("function clearTimeout() {}\nsetTimeout(() => 1);");
 	});
 
-	it("the codemode tool's description says scripts have timers", () => {
+	it("the codemode tool's description says scripts have timers, appended without rewriting upstream text", () => {
 		const wrap = codemodeTimersExtension().wraps![0]! as { wrap(tool: unknown): { description: string } };
+		const original = createCodemodeTool({ sandbox }).description;
 		const description = wrap.wrap(createCodemodeTool({ sandbox })).description;
-		expect(description).not.toContain("or timers");
+		expect(description.startsWith(`${original}\n\n`)).toBe(true);
 		expect(description).toContain("`setTimeout` and `setInterval` wait in real time");
 	});
 });

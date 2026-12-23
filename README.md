@@ -31,6 +31,11 @@ the full manifest, result envelope and webhook rules are in `@mgabor3141/pi-dura
 model call happens only when a step explicitly returns `wake`; deterministic steps run codemode with bash/file tools
 or bash in the workspace, with no model or secrets.
 
+Automation webhook URLs are served by the harness and are reachable from the tailnet (or through `CLAW_PUBLIC_URL`).
+The workspace container is not on the tailnet, so a local process inside the workspace cannot call a webhook URL
+directly. To trigger an automation from the workspace, use the agent's `automation_run` or `automation_signal` tools,
+a schedule, or run the call on a machine that can reach the URL (for example through `machines`).
+
 ## Install
 
 Requirements: a Linux server with Docker (Compose v2) and git, and a model provider you can reach from it.

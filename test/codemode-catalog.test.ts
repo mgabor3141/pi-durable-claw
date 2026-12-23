@@ -331,7 +331,8 @@ it("the harness's prompt is the catalog, fixed for the thread, api() gives a lis
 		expect(first!.length, "the section stays small; a tool belongs on one line").toBeLessThan(5_000);
 		expect(second).toBe(first);
 		expect(second).not.toContain("late_tool");
-		expect(descriptions[0]).toContain("lists the tools scripts can call, one line each, besides your own tools");
+		expect(descriptions[0]).toContain("codemode");
+		expect(descriptions[0]).toContain("api(");
 
 		const context = await conversation.context(ctx);
 		const result = context.messages.find((message) => message.role === "toolResult") as { content: { type: string; text?: string }[] };
