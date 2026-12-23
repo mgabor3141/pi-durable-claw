@@ -45,9 +45,19 @@ describe("senders.json", () => {
 		expect(senders.sender("client-1")).toEqual({ id: "owner", name: "Owner" });
 		expect(senders.setName("client-1", "Anna")).toMatchObject({ ok: true, person: { name: "Anna" } });
 		const anna = senders.sender("client-1");
-		expect(anna.name).toBe("Anna");
-		expect(anna.id).toMatch(/^p_[0-9a-f]{8}$/);
+		expect(anna).toEqual({ id: "p_anna", name: "Anna" });
 		expect(senders.sender("client-2")).toEqual({ id: "owner", name: "Owner" });
+	});
+
+	it("makes a person id from the display name: accented words become plain, collisions get a number", async () => {
+		const senders = new Senders(await file());
+		expect(senders.setName("one", "Gábor")).toMatchObject({ ok: true, person: { id: "p_gabor", name: "Gábor" } });
+		expect(senders.setName("two", "Anna Lee")).toMatchObject({ ok: true, person: { id: "p_anna_lee", name: "Anna Lee" } });
+		// A different display name with the same word-shaped id does not overwrite the first person.
+		const path = await file();
+		await writeFile(path, `${JSON.stringify({ version: 1, people: { p_gabor: { name: "Gábor" } }, clients: {} }, null, 2)}\n`);
+		const manual = new Senders(path);
+		expect(manual.setName("three", "Gabor")).toMatchObject({ ok: true, person: { id: "p_gabor_2", name: "Gabor" } });
 	});
 
 	it("joins a second paired client by the same display name, and a rename updates all its clients", async () => {

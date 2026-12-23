@@ -308,8 +308,8 @@ store: `people` holds each person's id and display name, `clients` maps a paired
 and an optional `defaultPerson` covers an unbound client (built-in `owner`/`Owner` when the file is absent). A hand edit
 is read at the next message. Re-pairing a client gives it a new session id, so run `/name` again or add it to `clients`.
 
-`/name` shows the calling paired client's sender; `/name Anna` sets its name and binds it to that person (another device
-using the same name joins the same person). Like `/machines`, it is answered only when a person types it in T3 and is
+`/name` shows the calling paired client's sender; `/name Anna` sets its name and binds it to that person (a new person's
+id is the name as a plain word: `Gábor` becomes `p_gabor`; another device using the same name joins the same person). Like `/machines`, it is answered only when a person types it in T3 and is
 shown in the thread only, never sent to the model.
 
 ## A fixed system prompt

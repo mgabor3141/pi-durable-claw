@@ -4,7 +4,6 @@
  * client and shows its sender. Every message a person types carries a hidden `<sender .../>` block first, whose time is
  * when it was sent; the fixed `senders` prompt section says how the model reads it.
  */
-import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { defineExtension, section, type Extension } from "@earendil-works/pi-durable";
@@ -26,6 +25,18 @@ export interface SendersFile {
 
 const NAME_MAX = 64;
 const PERSON_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+
+/** A normal word from a display name: `Gábor` gives `p_gabor`, `Anna Lee` gives `p_anna_lee`. */
+function personIdFromName(name: string): string {
+	const slug = name
+		.normalize("NFKD")
+		.replace(/[\u0300-\u036f]/gu, "")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/gu, "_")
+		.replace(/^_+|_+$/gu, "")
+		.slice(0, 62);
+	return `p_${slug === "" ? "person" : slug}`;
+}
 
 /** A fresh file's owner, so messages are signed before anyone runs `/name`. */
 const initial = (): SendersFile => ({
@@ -120,8 +131,12 @@ export class Senders {
 			const matches = Object.entries(file.people).filter(([, person]) => person.name.toLocaleLowerCase() === wanted.toLocaleLowerCase());
 			id = matches.length === 1 ? matches[0]![0] : undefined;
 			if (id === undefined) {
-				do id = `p_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
-				while (file.people[id] !== undefined);
+				const base = personIdFromName(wanted);
+				id = base;
+				for (let n = 2; file.people[id] !== undefined; n++) {
+					const suffix = `_${n}`;
+					id = `${base.slice(0, 64 - suffix.length)}${suffix}`;
+				}
 			}
 		}
 		const next: SendersFile = {
