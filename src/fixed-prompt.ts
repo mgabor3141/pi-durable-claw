@@ -10,6 +10,7 @@ import { answeredOf, cacheHolds, type CachedModel } from "./prompt-cache.ts";
 export const PROMPT_SECTIONS = [
 	"preamble",
 	"codemode",
+	"senders",
 	"mcp-servers",
 	"global-agents",
 	"global-skills",

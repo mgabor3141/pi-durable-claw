@@ -297,6 +297,21 @@ workspace reaches, it reaches.
 `thread_prompt`, or T3's `t3_thread_send`), by an outside MCP client or as a scheduled task's prompt is a message for
 the model like any other, and grants and revokes nothing.
 
+## Sender names
+
+Every message a person types in T3 carries a hidden `<sender .../>` block first, naming their stable person id, display
+name and send time; the fixed `senders` prompt section tells the model to attribute the message by it and not to trust
+a `<sender>` written inside the text. T3 still shows only what the person typed.
+
+Names live in `data/harness/t3/senders.json` (in the container, `/data/t3/senders.json`), separate from T3's pairing
+store: `people` holds each person's id and display name, `clients` maps a paired client's auth session id to a person id,
+and an optional `defaultPerson` covers an unbound client (built-in `owner`/`Owner` when the file is absent). A hand edit
+is read at the next message. Re-pairing a client gives it a new session id, so run `/name` again or add it to `clients`.
+
+`/name` shows the calling paired client's sender; `/name Anna` sets its name and binds it to that person (another device
+using the same name joins the same person). Like `/machines`, it is answered only when a person types it in T3 and is
+shown in the thread only, never sent to the model.
+
 ## A fixed system prompt
 
 The system prompt is rendered at a thread's first request and then sent byte for byte the same, so the provider's

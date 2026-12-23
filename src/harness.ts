@@ -9,6 +9,7 @@ import { recordConversationStart, workspaceContextExtension } from "./context.ts
 import { codemodeTimersExtension, timerGlobal } from "./codemode-timers.ts";
 import { codemodeCatalogExtension } from "./codemode-catalog.ts";
 import { preambleExtension } from "./preamble.ts";
+import { sendersPromptExtension } from "./senders.ts";
 import { THREAD_NAMESPACE_DESCRIPTION } from "./prompts.ts";
 import { fixedPromptExtension } from "./fixed-prompt.ts";
 import { compactionExtension, type CompactionOptions } from "./compaction.ts";
@@ -124,6 +125,7 @@ export function harnessExtensions(options: HarnessExtensionOptions = {}): readon
 		codemodeCatalogExtension(),
 		fixedPromptExtension(options.models === undefined ? {} : { models: options.models }),
 		preambleExtension(),
+		sendersPromptExtension(),
 		createCodemodeExtension({ sandbox: codemodeSandbox(), inlineBudget: Number.POSITIVE_INFINITY, globals: [timerGlobal()] }) as Extension,
 		codemodeTimersExtension(),
 		defineExtension({ name: "harness-tools", tools: harnessTools }),

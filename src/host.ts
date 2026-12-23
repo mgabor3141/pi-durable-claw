@@ -38,6 +38,7 @@ import { frontendConfig, pairingText } from "./frontend.ts";
 import { closeHarnessFirst, installShutdown } from "./shutdown.ts";
 import { ntfyCheck, ntfyConfig, ntfySender } from "./ntfy.ts";
 import { machineApprovalMs, Machines, type MachinesBridge, machinesCommand } from "./machines.ts";
+import { Senders, sendersCommand, sendersMessagePrefix } from "./senders.ts";
 import { titleThread } from "./title.ts";
 import { workspacePressure } from "./pressure.ts";
 
@@ -200,6 +201,8 @@ async function main(): Promise<void> {
 		tailnet: { proxy: "127.0.0.1:1080", state: () => (readRemoteEnabled(root) ? (readStatusFile(root)?.state ?? "starting") : "off") },
 		log,
 	});
+	// Who sends messages: a paired client's person name, kept beside T3's pairing store; `/name` sets it.
+	const senders = new Senders(join(stateDir, "senders.json"));
 	const updates = launcherUpdates(process.env, log);
 	const NONE_HIDDEN: ReadonlySet<string> = new Set();
 	// The threads a person started keep their prompt cache for an hour, so a pause does not cost the whole context
@@ -279,7 +282,9 @@ async function main(): Promise<void> {
 			// T3's desktop app, and the web apps served elsewhere that CLAW_CORS_ORIGINS lets call.
 			corsOrigins: [DESKTOP_APP_ORIGIN, ...frontend.origins],
 			routes: oauthRoutes(mcp, oauth, log),
-			commands: [machinesCommand(machines)],
+			commands: [machinesCommand(machines), sendersCommand(senders)],
+			// A person's message starts with a hidden sender block: who sent it and when.
+			messagePrefix: sendersMessagePrefix(senders),
 			titleThread: titleThread(harness, models),
 			// A webhook task's URL: where a sender reaches this harness (CLAW_PUBLIC_URL, else the tailnet address).
 			webhookOrigin: () => publicUrl(root),
