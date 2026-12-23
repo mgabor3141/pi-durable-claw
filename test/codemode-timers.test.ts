@@ -29,7 +29,7 @@ async function open(cwd: string) {
 }
 
 /** Runs one script as the model's codemode call; resolves with the result text the model gets. */
-async function run(code: string, during?: (conversation: { abort(context: typeof BACKGROUND_CONTEXT): Promise<void> }) => Promise<void>): Promise<string> {
+async function run(code: string, during?: (conversation: { abort(context: typeof BACKGROUND_CONTEXT): Promise<unknown> }) => Promise<void>): Promise<string> {
 	const cwd = await mkdtemp(join(tmpdir(), "pdc-timers-"));
 	dirs.push(cwd);
 	const { harness, faux } = await open(cwd);

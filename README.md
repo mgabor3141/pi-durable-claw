@@ -45,7 +45,9 @@ Requirements: a Linux server with Docker (Compose v2) and git, and a model provi
 2. **Credentials.** Put pi's credentials file at `data/harness/pi/auth.json`, with an API key per provider, for
    example `{"anthropic":{"type":"api_key","key":"sk-..."}}`. If you use pi, you can copy yours from `~/.pi/agent/`,
    but prefer API keys: an OAuth login shared with another machine may be signed out on one of them when its token
-   is refreshed. A `models.json` next to it adds custom providers.
+   is refreshed. A `models.json` next to it adds custom providers and models; since pi 1.11 it can also declare decision
+   and image models (`type: "classifier"` or `"image"`) and override built-in ones (`classifierModelOverrides`,
+   `imageModelOverrides`).
 3. **Start:** `docker compose up -d`. The harness image holds no harness: at its first start it downloads the newest
    version and installs it, which takes a few minutes (`docker compose logs -f harness` shows it). The app then
    listens on `127.0.0.1:3775`. If it is not up, the log says why; with no usable credentials the harness restarts
@@ -704,7 +706,10 @@ The harness keeps named secrets in `data/harness/secrets.json` (owner-only, outs
 one with `request_secret`: T3 shows a private card in the thread (with a link to the page the value comes from, when
 the agent gives one), the value you enter is saved under the name the agent chose (`GITHUB_TOKEN`), and it never
 enters the chat. The card waits as a question's does (Questions, below): with no time limit, and through a restart.
-Scripts can also `list`, `set` (a value the agent already has) and `delete` secrets with the `secrets` tool.
+A key pasted into the T3 composer (0.1.17) is detected before sending: choosing to secure it writes the value to an
+owner-only file in the workspace (`/home/agent/.claw/secrets/files/<id>`) and puts that path in the message instead of
+the key, so the agent reads it inside commands and never prints it. Scripts can also `list`, `set` (a value the agent
+already has) and `delete` secrets with the `secrets` tool.
 
 The agent uses a secret by writing `${NAME}` where the value goes: tool arguments, MCP config, browser form fields.
 Only the names of saved secrets are replaced; any other `${...}` in a tool's arguments (a shell or compose default in

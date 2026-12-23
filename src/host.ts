@@ -264,6 +264,9 @@ async function main(): Promise<void> {
 			scratchDir,
 			// Every image and file a user sends lives here, where the agent works, named to it by path.
 			attachmentsDir: join(WORKSPACE_HOME, "attachments"),
+			// T3 0.1.17: a key pasted into the composer is written to an owner-only file here, and its path named in the
+			// message instead of the key; the path has T3's `secrets/files/<32 hex>` shape.
+			pastedSecretFilesDir: join(WORKSPACE_HOME, ".claw", "secrets", "files"),
 			// Automation manifests and codemode/bash steps live here, in the workspace; each automation is a folder.
 			workflowsDir: join(WORKSPACE_HOME, "automations"),
 			// T3 works in the workspace container, with `/` as its root: every absolute path in the protocol is an
@@ -377,6 +380,8 @@ async function main(): Promise<void> {
 				await broker?.close();
 			},
 		);
+		// pi 1.11: stop the model runtime's catalog refreshes and auth resolution, and wait for credential writes in progress.
+		await models.dispose();
 	};
 
 	// Crash resume: the caller resumes AFTER the attach resolved (the bridge's contract). An interrupted codemode call
