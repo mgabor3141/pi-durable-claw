@@ -891,6 +891,16 @@ with the run. A thread nobody watches (a scheduled task's) waits the same way, s
 it cannot find out. A thread another agent started asks that agent
 ([Threads that drive each other](#threads-that-drive-each-other)).
 
+## Dictation
+
+When `DICTATION_URL` is set, T3 can use claw as its dictation environment (Settings → Voice → Transcribe with). The
+microphone recording is sent to claw's `/api/voice/transcribe`, decoded from T3's 16 kHz PCM, and forwarded as a WAV
+multipart upload to the configured OpenAI-compatible transcription endpoint—for example the whisper service's
+`/v1/audio/transcriptions`. `DICTATION_API_KEY`, when set, is sent as a Bearer token; `DICTATION_MODEL` is the
+multipart model field (default `whisper-1`). The endpoint's JSON `text` comes back to T3's composer. Without
+`DICTATION_URL` claw does not advertise itself as a dictation destination, and the log says so. Streaming, translation,
+local speech-model downloads and transcript cleanup (`/api/voice/post-process`) are not implemented.
+
 ## Notifications
 
 When a thread needs you (an approval, a question, a secret), fails or finishes while you are not looking at T3, the

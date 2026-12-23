@@ -21,7 +21,7 @@
     "@earendil-works/pi-env": "1.11.0",
     "@earendil-works/pi-mcp": "1.11.0",
     "@earendil-works/pi-schema": "1.11.0",
-    "@mgabor3141/pi-durable-t3": "git+https://github.com/mgabor3141/pi-durable-t3.git#0a92a48c557101b204ebaa456b7375b7faf4c3e6",
+    "@mgabor3141/pi-durable-t3": "git+https://github.com/mgabor3141/pi-durable-t3.git#b5bd3c480901cfe6a34e695ce6a7b30dddfee335",
     "playwright-core": "1.64.1",
     "tldts": "7.5.5"
   },

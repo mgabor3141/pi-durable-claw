@@ -187,6 +187,16 @@ async function main(): Promise<void> {
 	const ntfy = ntfyConfig(process.env);
 	if (ntfy === undefined) log.info("notifications off: NTFY_URL is not set");
 	else await ntfyCheck(ntfy, log);
+	// Dictation: T3's microphone can send recordings here, forwarded to an OpenAI-compatible transcription endpoint.
+	const dictationUrl = setting(process.env, "DICTATION_URL");
+	const dictation = dictationUrl === undefined
+		? undefined
+		: {
+				endpoint: dictationUrl,
+				...(setting(process.env, "DICTATION_API_KEY") === undefined ? {} : { apiKey: setting(process.env, "DICTATION_API_KEY") }),
+				...(setting(process.env, "DICTATION_MODEL") === undefined ? {} : { model: setting(process.env, "DICTATION_MODEL") }),
+			};
+	if (dictation === undefined) log.info("dictation off: DICTATION_URL is not set");
 	// Filled in once the bridge is attached (below); the harness's own tools read it at each call.
 	const late: HarnessLate = {};
 	// Other machines the agent adds and the user approves; their keys and host keys stay here (`machines.ts`).
@@ -270,6 +280,8 @@ async function main(): Promise<void> {
 			// T3 0.1.17: a key pasted into the composer is written to an owner-only file here, and its path named in the
 			// message instead of the key; the path has T3's `secrets/files/<32 hex>` shape.
 			pastedSecretFilesDir: join(WORKSPACE_HOME, ".claw", "secrets", "files"),
+			// T3's dictation: recordings are forwarded to the configured OpenAI-compatible transcription endpoint.
+			...(dictation === undefined ? {} : { dictation }),
 			// Automation manifests and codemode/bash steps live here, in the workspace; each automation is a folder.
 			workflowsDir: join(WORKSPACE_HOME, "automations"),
 			// T3 works in the workspace container, with `/` as its root: every absolute path in the protocol is an
