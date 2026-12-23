@@ -22,6 +22,23 @@ describe("sender block", () => {
 		);
 	});
 
+	it("writes local time with a numeric offset (DST-aware), and UTC Z when the offset is zero or the zone is unusable", () => {
+		const winter = Date.UTC(2026, 11, 23, 20, 40, 47);
+		const summer = Date.UTC(2026, 5, 23, 20, 40, 47);
+		expect(senderBlock({ id: "p_gabor", name: "Gábor" }, winter, "Europe/Budapest")).toBe(
+			'<sender kind="person" id="p_gabor" name="Gábor" at="2026-12-23T21:40:47+01:00"/>',
+		);
+		expect(senderBlock({ id: "p_gabor", name: "Gábor" }, summer, "Europe/Budapest")).toBe(
+			'<sender kind="person" id="p_gabor" name="Gábor" at="2026-06-23T22:40:47+02:00"/>',
+		);
+		expect(senderBlock({ id: "p_gabor", name: "Gábor" }, winter, "UTC")).toBe(
+			'<sender kind="person" id="p_gabor" name="Gábor" at="2026-12-23T20:40:47Z"/>',
+		);
+		expect(senderBlock({ id: "p_gabor", name: "Gábor" }, winter, "Not/AZone")).toBe(
+			'<sender kind="person" id="p_gabor" name="Gábor" at="2026-12-23T20:40:47Z"/>',
+		);
+	});
+
 	it("names a non-person sender by its kind", () => {
 		expect(senderBlock({ kind: "agent", id: "agent_claude_code", name: "Claude Code" }, Date.UTC(2026, 10, 10, 13, 23, 45))).toBe(
 			'<sender kind="agent" id="agent_claude_code" name="Claude Code" at="2026-11-10T13:23:45Z"/>',

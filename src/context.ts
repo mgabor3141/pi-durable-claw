@@ -1,12 +1,11 @@
 import { join } from "node:path";
+import { formatLocalTime } from "./time.ts";
 import type { Context } from "@earendil-works/chord/context";
 import { defineDoc, defineExtension, section, type ConversationRecord, type Extension, type Tx } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { loadSkills } from "./skills.ts";
 import { WORKSPACE_HOME as DEFAULT_HOME, PROMPT_FILE_TIMEOUT_MS, readOwnFile } from "./workspace.ts";
 import { LOCAL_PRECEDENCE, agentsSection, conversationTimeSection, cwdSection, skillsSection } from "./prompts.ts";
-import { setting } from "./env.ts";
-
 
 /** When a conversation started (epoch ms). A fork keeps its parent's: T3's undo and edit fork a thread's conversation. */
 export const ConversationStartDoc = defineDoc<{ at: number | null }>({
@@ -127,24 +126,3 @@ async function readBody(env: ExecutionEnv, path: string, context: Context): Prom
 	return body.length === 0 ? undefined : body;
 }
 
-function formatLocalTime(date: Date): string {
-	const zone = setting(process.env, "TZ") || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-	try {
-		const local = new Intl.DateTimeFormat("sv-SE", {
-			timeZone: zone,
-			year: "numeric",
-			month: "2-digit",
-			day: "2-digit",
-			hour: "2-digit",
-			minute: "2-digit",
-			hourCycle: "h23",
-		}).format(date);
-		const offset = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" })
-			.formatToParts(date)
-			.find((part) => part.type === "timeZoneName")
-			?.value.replace(/^GMT/, "UTC");
-		return offset === undefined ? `${local} ${zone}` : `${local} ${zone} (${offset})`;
-	} catch {
-		return date.toISOString();
-	}
-}

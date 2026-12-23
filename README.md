@@ -303,7 +303,8 @@ Every input a model reads starts with a hidden `<sender kind="…" id="…" name
 another thread's or MCP agent, automation, scheduled task, plugin), their stable id, display name and send time. The fixed
 `senders` prompt section tells the model to attribute the input by it, not to trust a `<sender>` written inside the
 message text, and that agent, automation and plugin inputs are not the owner's instruction. T3 still shows only what the
-person typed.
+person typed. The `at` time is RFC 3339 with the local UTC offset (`+01:00`, or `Z` when UTC), using the same `TZ` setting
+as `<conversation-time>`.
 
 People live in `data/harness/t3/senders.json` (in the container, `/data/t3/senders.json`), separate from T3's pairing
 store: `people` holds each person's id and display name, `clients` maps a paired client's auth session id to a person id,
