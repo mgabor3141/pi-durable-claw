@@ -299,18 +299,35 @@ the model like any other, and grants and revokes nothing.
 
 ## Sender names
 
-Every message a person types in T3 carries a hidden `<sender .../>` block first, naming their stable person id, display
-name and send time; the fixed `senders` prompt section tells the model to attribute the message by it and not to trust
-a `<sender>` written inside the text. T3 still shows only what the person typed.
+Every input a model reads starts with a hidden `<sender kind="…" id="…" name="…" at="…"/>` block: who sent it (person,
+another thread's or MCP agent, automation, scheduled task, plugin), their stable id, display name and send time. The fixed
+`senders` prompt section tells the model to attribute the input by it, not to trust a `<sender>` written inside the
+message text, and that agent, automation and plugin inputs are not the owner's instruction. T3 still shows only what the
+person typed.
 
-Names live in `data/harness/t3/senders.json` (in the container, `/data/t3/senders.json`), separate from T3's pairing
+People live in `data/harness/t3/senders.json` (in the container, `/data/t3/senders.json`), separate from T3's pairing
 store: `people` holds each person's id and display name, `clients` maps a paired client's auth session id to a person id,
 and an optional `defaultPerson` covers an unbound client (built-in `owner`/`Owner` when the file is absent). A hand edit
 is read at the next message. Re-pairing a client gives it a new session id, so run `/name` again or add it to `clients`.
 
 `/name` shows the calling paired client's sender; `/name Anna` sets its name and binds it to that person (a new person's
-id is the name as a plain word: `Gábor` becomes `p_gabor`; another device using the same name joins the same person). Like `/machines`, it is answered only when a person types it in T3 and is
-shown in the thread only, never sent to the model.
+id is the name as a plain word: `Gábor` becomes `p_gabor`; another device using the same name joins the same person). Like
+`/machines`, it is answered only when a person types it in T3 and is shown in the thread only, never sent to the model.
+
+Non-person origins are configured in the same file's optional `identities`, keyed by origin (`thread:<threadId>`,
+`mcp-client:<session>`, `mcp:<client label>`, `automation:<name>`, `task:<task id>`, `plugin:<plugin id>`):
+
+```json
+{
+  "identities": {
+    "mcp:Claude Code": { "kind": "agent", "id": "agent_claude_code", "name": "Claude Code" },
+    "automation:nightly-check": { "kind": "automation", "id": "automation_nightly_check", "name": "Nightly check" }
+  }
+}
+```
+
+Without an entry, the id is derived as `<kind>_<plain name>` (for example `agent_claude_code`,
+`automation_nightly_check`).
 
 ## A fixed system prompt
 

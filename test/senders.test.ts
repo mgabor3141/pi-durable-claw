@@ -22,6 +22,12 @@ describe("sender block", () => {
 		);
 	});
 
+	it("names a non-person sender by its kind", () => {
+		expect(senderBlock({ kind: "agent", id: "agent_claude_code", name: "Claude Code" }, Date.UTC(2026, 10, 10, 13, 23, 45))).toBe(
+			'<sender kind="agent" id="agent_claude_code" name="Claude Code" at="2026-11-10T13:23:45Z"/>',
+		);
+	});
+
 	it("escapes attribute values, so a name cannot break the block", () => {
 		expect(senderBlock({ id: "p:1", name: 'A & B <"C">' }, Date.UTC(2026, 0, 2, 3, 4, 5))).toBe(
 			'<sender kind="person" id="p:1" name="A &amp; B &lt;&quot;C&quot;&gt;" at="2026-01-02T03:04:05Z"/>',
@@ -84,6 +90,35 @@ describe("senders.json", () => {
 		expect(senders.sender("client-2")).toEqual({ id, name: "Anya" });
 	});
 
+	it("names non-person origins from identities config, by origin key or alias, else derives kind-prefixed ids", async () => {
+		const path = await file();
+		await writeFile(
+			path,
+			`${JSON.stringify(
+				{
+					version: 1,
+					people: { owner: { name: "Owner" } },
+					clients: {},
+					defaultPerson: "owner",
+					identities: {
+						"automation:nightly-check": { kind: "automation", id: "automation_nightly", name: "Nightly check" },
+						"mcp:Claude Code": { kind: "agent", id: "agent_claude_code", name: "Claude Code" },
+						"thread:abc": { kind: "agent", id: "agent_research", name: "Research agent" },
+					},
+				},
+				null,
+				2,
+			)}\n`,
+		);
+		const senders = new Senders(path);
+		expect(senders.identity({ kind: "automation", key: "automation:nightly-check", id: "nightly-check", name: "Nightly check" })).toEqual({ kind: "automation", id: "automation_nightly", name: "Nightly check" });
+		expect(senders.identity({ kind: "agent", key: "mcp-client:session-1", aliases: ["mcp:Claude Code"], id: "session-1", name: "Claude Code" })).toEqual({ kind: "agent", id: "agent_claude_code", name: "Claude Code" });
+		expect(senders.identity({ kind: "agent", key: "thread:abc", id: "abc", name: "Old title" })).toEqual({ kind: "agent", id: "agent_research", name: "Research agent" });
+		// No config entry: a normal word from the runtime name/kind becomes the default id.
+		expect(senders.identity({ kind: "task", key: "task:t1", id: "t1", name: "Morning brief" })).toEqual({ kind: "task", id: "task_morning_brief", name: "Morning brief" });
+		expect(senders.identity({ kind: "plugin", key: "plugin:github", id: "github", name: "GitHub webhook" })).toEqual({ kind: "plugin", id: "plugin_github_webhook", name: "GitHub webhook" });
+	});
+
 	it("fails loudly on malformed files rather than silently renaming people", async () => {
 		const path = await file();
 		await writeFile(path, "{ not json");
@@ -94,15 +129,27 @@ describe("senders.json", () => {
 });
 
 describe("messagePrefix", () => {
-	it("prefixes only a person's typed message with their sender block at the time sent", async () => {
+	it("prefixes a person's typed message with their sender block at the time sent", async () => {
 		const senders = new Senders(await file());
 		senders.setName("client-1", "Anna");
 		const prefix = sendersMessagePrefix(senders);
 		const at = Date.UTC(2026, 10, 10, 13, 23, 45);
-		expect(prefix({ provenance: { createdBy: "user", creationSource: "web" }, client: { sessionId: "client-1" }, at })).toBe(senderBlock(senders.sender("client-1"), at));
-		expect(prefix({ provenance: { createdBy: "agent", creationSource: "mcp" }, client: { sessionId: "client-1" }, at })).toBeUndefined();
-		expect(prefix({ provenance: { createdBy: "user", creationSource: "web", senderThreadId: "parent" }, client: { sessionId: "client-1" }, at })).toBeUndefined();
-		expect(prefix({ provenance: { createdBy: "user", creationSource: "web" }, at })).toBeUndefined();
+		expect(prefix({ provenance: { createdBy: "user", creationSource: "web" }, client: { sessionId: "client-1" }, automatic: false, at })).toBe(senderBlock({ kind: "person", ...senders.sender("client-1") }, at));
+		expect(prefix({ provenance: { createdBy: "agent", creationSource: "mcp" }, client: { sessionId: "client-1" }, automatic: false, at })).toBeUndefined();
+		expect(prefix({ provenance: { createdBy: "user", creationSource: "web", senderThreadId: "parent" }, client: { sessionId: "client-1" }, automatic: false, at })).toBeUndefined();
+		expect(prefix({ provenance: { createdBy: "user", creationSource: "web" }, automatic: false, at })).toBeUndefined();
+	});
+
+	it("prefixes an agent, automation or task with the sender block its non-person origin resolves to", async () => {
+		const senders = new Senders(await file());
+		const prefix = sendersMessagePrefix(senders);
+		const at = Date.UTC(2026, 10, 10, 13, 23, 45);
+		expect(prefix({ provenance: { createdBy: "agent", creationSource: "server" }, origin: { kind: "agent", key: "thread:child", id: "child", name: "Child thread" }, automatic: true, at })).toBe(
+			senderBlock({ kind: "agent", id: "agent_child_thread", name: "Child thread" }, at),
+		);
+		expect(prefix({ provenance: { createdBy: "agent", creationSource: "server" }, origin: { kind: "automation", key: "automation:nightly-check", id: "nightly-check", name: "Nightly check" }, automatic: true, at })).toBe(
+			senderBlock({ kind: "automation", id: "automation_nightly_check", name: "Nightly check" }, at),
+		);
 	});
 });
 
@@ -125,5 +172,7 @@ describe("senders prompt", () => {
 		expect(sendersPromptExtension().sections?.some((section) => section.key === "senders")).toBe(true);
 		expect(SENDERS_TEXT).toContain("<sender");
 		expect(SENDERS_TEXT).toContain("written inside the");
+		expect(SENDERS_TEXT).toContain("automation");
+		expect(SENDERS_TEXT).toContain("peer's request");
 	});
 });
