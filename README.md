@@ -899,8 +899,11 @@ microphone recording is sent to claw's `/api/voice/transcribe`, decoded from T3'
 multipart upload to the configured OpenAI-compatible transcription endpoint—for example the whisper service's
 `/v1/audio/transcriptions`. `DICTATION_API_KEY`, when set, is sent as a Bearer token; `DICTATION_MODEL` is the
 multipart model field (default `whisper-1`). The endpoint's JSON `text` comes back to T3's composer. Without
-`DICTATION_URL` claw does not advertise itself as a dictation destination, and the log says so. Streaming, translation,
-local speech-model downloads and transcript cleanup (`/api/voice/post-process`) are not implemented.
+`DICTATION_URL` claw does not advertise itself as a dictation destination, and the log says so. When the endpoint also
+serves the OpenAI-realtime transcription socket `/v1/realtime` (derived from the configured `/v1/audio/transcriptions`
+URL), live dictation forwards PCM chunks in real time and shows `{ committed, tentative }` partial text; otherwise or
+on failure it falls back to batch transcription on stop. Translation, local speech-model downloads and transcript
+cleanup (`/api/voice/post-process`) are not implemented.
 
 ## Notifications
 
