@@ -182,7 +182,13 @@ export function validateMcpServerConfig(name: string, raw: unknown): McpServerCo
 			if (raw.oauth[field] !== undefined && typeof raw.oauth[field] !== "string") return `server "${name}": oauth.${field} must be a string`;
 		}
 		if (raw.oauth.callbackPort !== undefined && typeof raw.oauth.callbackPort !== "number") return `server "${name}": oauth.callbackPort must be a number`;
-		const unknown = Object.keys(raw.oauth).filter((field) => !["clientId", "clientSecret", "authServerMetadataUrl", "scopes", "callbackPort"].includes(field));
+		if (raw.oauth.authorizationParams !== undefined) {
+			if (!isStringRecord(raw.oauth.authorizationParams)) return `server "${name}": oauth.authorizationParams must map parameter names to strings`;
+			// The flow sets these itself; a configured value would break the sign-in (or the code exchange).
+			const reserved = Object.keys(raw.oauth.authorizationParams).filter((param) => ["response_type", "client_id", "code_challenge", "code_challenge_method", "redirect_uri", "state", "scope", "resource"].includes(param));
+			if (reserved.length > 0) return `server "${name}": oauth.authorizationParams cannot set ${reserved.join(", ")}: the sign-in sets ${reserved.length === 1 ? "it" : "them"} itself`;
+		}
+		const unknown = Object.keys(raw.oauth).filter((field) => !["clientId", "clientSecret", "authServerMetadataUrl", "scopes", "callbackPort", "authorizationParams"].includes(field));
 		if (unknown.length > 0) return `server "${name}": unknown oauth field${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")}`;
 	}
 

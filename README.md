@@ -727,7 +727,11 @@ Claude Code's `oauth` block is read:
 ```
 
 `clientSecret` is our addition (Claude Code prompts for it); write it as a secret. `callbackPort` is accepted and not
-used: the redirect URI is always the host's. Register `<CLAW_PUBLIC_URL>/host/oauth/callback` with a server that needs
+used: the redirect URI is always the host's. `authorizationParams` is ours too: extra query parameters appended to the
+sign-in link (`{ "access_type": "offline", "prompt": "consent" }`), for authorization servers with parameters of their
+own. On a Google authorization endpoint (`accounts.google.com`) those two are added by default, so the sign-in returns
+a refresh token; a configured value overrides them. The flow's own parameters (`state`, PKCE, `redirect_uri`,
+`client_id`, `scope`, `resource`, `response_type`) cannot be replaced. Register `<CLAW_PUBLIC_URL>/host/oauth/callback` with a server that needs
 a pre-registered client. Many authorization servers accept plain `http` only on loopback, so with a non-loopback
 `CLAW_PUBLIC_URL`, use `https` (remote access, or Tailscale Serve) or the paste fallback. With remote access on and
 `CLAW_PUBLIC_URL` unset, the callback is the tailnet address once remote access serves HTTPS, read at each sign-in:

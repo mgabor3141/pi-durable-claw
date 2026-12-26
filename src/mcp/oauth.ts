@@ -33,6 +33,43 @@ export interface McpOAuthConfig {
 	readonly scopes?: string;
 	/** Claude Code's loopback callback port. Unused here: the redirect URI is always the host's (`McpOAuth.redirectUrl`). */
 	readonly callbackPort?: number;
+	/**
+	 * Extra query parameters appended to the authorization URL pi-mcp's sign-in returns (`startMcpSignIn`), for
+	 * authorization servers with parameters of their own (Google's `access_type=offline`). On a Google authorization
+	 * endpoint `access_type=offline` and `prompt=consent` are added by default, so a sign-in returns a refresh token;
+	 * these override them. The flow's own parameters (`state`, PKCE, `redirect_uri`, `client_id`) are never replaced.
+	 */
+	readonly authorizationParams?: Readonly<Record<string, string>>;
+}
+
+/** Authorization URL parameters the flow sets itself; a configured value cannot replace them. */
+const FLOW_PARAMETERS: ReadonlySet<string> = new Set([
+	"response_type",
+	"client_id",
+	"code_challenge",
+	"code_challenge_method",
+	"redirect_uri",
+	"state",
+	"scope",
+	"resource",
+]);
+
+/** A Google authorization endpoint: its sign-ins want `access_type=offline` to return a refresh token, and
+ * `prompt=consent` to return a refresh token on every sign-in (Google skips consent when it was given before). */
+export function isGoogleAuthorizationEndpoint(url: URL): boolean {
+	return url.hostname === "accounts.google.com" || url.hostname === "accounts.googleusercontent.com";
+}
+
+/** The authorization URL with the configured parameters (and Google's offline defaults on a Google endpoint) added;
+ * parameters the URL already carries, and the flow's own, are left as they are. */
+export function withAuthorizationParams(authorizationUrl: string, config: McpOAuthConfig | undefined): string {
+	const url = new URL(authorizationUrl);
+	const defaults: Record<string, string> = isGoogleAuthorizationEndpoint(url) ? { access_type: "offline", prompt: "consent" } : {};
+	for (const [name, value] of Object.entries({ ...defaults, ...(config?.authorizationParams ?? {}) })) {
+		if (FLOW_PARAMETERS.has(name) || url.searchParams.has(name)) continue;
+		url.searchParams.set(name, value);
+	}
+	return url.href;
 }
 
 /** Where a server's OAuth state lives: with the harness's secrets. */
@@ -115,12 +152,15 @@ export class McpOAuth {
 		const redirectUrl = this.redirectUrl;
 		const started = await startMcpSignIn(this.#signIn(server, url, config, redirectUrl));
 		if (started.kind === "authorized") return undefined;
+		// The flow's own parameters stay as pi-mcp set them; the configured ones (and Google's offline defaults) are
+		// added to the link. `complete` exchanges the code with the same `redirectUrl` and `state`, unaffected.
+		const authorization: McpSignInRedirect = { ...started, authorizationUrl: withAuthorizationParams(started.authorizationUrl, oauthOf(config)) };
 		// A server has one sign-in at a time: pi-mcp keeps one `state` and verifier per server, so an older link is dead.
 		for (const [state, pending] of this.#pending) if (pending.server === server) this.#pending.delete(state);
 		const metadataUrl = oauthOf(config)?.authServerMetadataUrl;
 		const entry: SignInEntry = { url, config, ...(metadataUrl === undefined ? {} : { authServerMetadataUrl: this.#resolve(metadataUrl) }) };
-		this.#pending.set(started.state, { server, authorization: started, redirectUrl, entry });
-		return { link: started.authorizationUrl, redirectUri: started.redirectUrl };
+		this.#pending.set(started.state, { server, authorization, redirectUrl, entry });
+		return { link: authorization.authorizationUrl, redirectUri: started.redirectUrl };
 	}
 
 	/** The sign-in a redirect's `state` is for, and the entry it was started for, for the page that asks the user to
