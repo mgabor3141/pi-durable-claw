@@ -42,6 +42,15 @@ import { Senders, sendersCommand, sendersMessagePrefix } from "./senders.ts";
 import { titleThread } from "./title.ts";
 import { workspacePressure } from "./pressure.ts";
 
+/** An optional timeout in hours from an env setting, or undefined when unset. Not a positive number: fails loudly. */
+function hoursMsSetting(name: string): number | undefined {
+	const value = setting(process.env, name);
+	if (value === undefined) return undefined;
+	const hours = Number(value);
+	if (!Number.isFinite(hours) || hours <= 0) throw new Error(`${name} must be a number of hours above 0, not ${JSON.stringify(value)}`);
+	return hours * 3_600_000;
+}
+
 // An empty setting is an unset one (an `.env` line left blank).
 const PORT = Number(setting(process.env, "CLAW_PORT") ?? 3775);
 const PUBLIC_URL_SET = setting(process.env, "CLAW_PUBLIC_URL") !== undefined;
@@ -162,6 +171,8 @@ async function main(): Promise<void> {
 	// tools are not offered, and the log says why.
 	const browserlessUrl = setting(process.env, "BROWSERLESS_URL");
 	const browserlessToken = setting(process.env, "BROWSERLESS_TOKEN");
+	const previewAgentTabIdleMs = hoursMsSetting("BROWSER_AGENT_TAB_IDLE_HOURS");
+	const previewUserTabIdleMs = hoursMsSetting("BROWSER_USER_TAB_IDLE_HOURS");
 	if (browserlessUrl === undefined) log.info("browser tools off: BROWSERLESS_URL is not set");
 	// The one connection to it (`browser-broker.ts`): T3's preview borrows it, and web_fetch's browser fallback opens its
 	// tabs in it. Nothing connects until something needs the browser.
@@ -314,7 +325,15 @@ async function main(): Promise<void> {
 				onFailure: (call) => void (call.kind === "request" && call.durationMs >= SLOW_CALL_MS && log.warn("a slow call", { method: call.method, ms: Math.round(call.durationMs), error: call.error })),
 			},
 			// The preview runs on the broker's connection, in the browser's profile context.
-			...(broker === undefined ? {} : { preview: { source: broker.previewSource() } }),
+			...(broker === undefined
+				? {}
+				: {
+						preview: {
+							source: broker.previewSource(),
+							...(previewAgentTabIdleMs === undefined ? {} : { agentTabIdleMs: previewAgentTabIdleMs }),
+							...(previewUserTabIdleMs === undefined ? {} : { userTabIdleMs: previewUserTabIdleMs }),
+						},
+					}),
 			...(ntfy === undefined ? {} : { notifyUser: ntfySender(ntfy) }),
 			// A child's report and the notice of its question reach the parent as a message, past the thread tools'
 			// scrubbing: a saved secret's value in them is its name too, as in what the thread tools return.

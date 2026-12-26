@@ -605,7 +605,7 @@ page that is gone says why it went and where it was. Calls on one page run in th
 wait for each other. A read (`browser_open`, `browser_act`, `browser_snapshot`) waits up to four seconds for the page
 to settle (no navigation under way, no young script or data request unanswered, the same text for half a second) and
 returns `notes` beside the text: still loading or changing, almost no text, an error status, a bot check, a consent
-dialog (`src/browser-page.ts`). The bridge sweeps tabs with no viewer after thirty minutes when an agent opened them, or twenty-four hours when the user did; a viewed tab is kept. Browserless's session timer is effectively off, and the browser closes after three days with no tabs and no fetch. Local HTML is served from the workspace (for example `python3 -m http.server`) and opened by URL like any other page.
+dialog (`src/browser-page.ts`). The bridge sweeps tabs with no viewer after four hours when an agent opened them (or `BROWSER_AGENT_TAB_IDLE_HOURS`), or twenty-four hours when the user did (or `BROWSER_USER_TAB_IDLE_HOURS`); a viewed tab is kept. Browserless's session timer is effectively off, and the browser closes after three days with no tabs and no fetch. Local HTML is served from the workspace (for example `python3 -m http.server`) and opened by URL like any other page.
 
 When `BROWSERLESS_URL` is set, the bridge also offers T3's in-app Browser panel: it advertises
 `serverBrowser`, implements `preview.*` and `subscribePreviewEvents`, and serves `/api/preview-stream/ws`
