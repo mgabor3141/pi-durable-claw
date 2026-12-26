@@ -244,6 +244,19 @@ describe("the startup check of the web services", () => {
 		expect(lines[2]!.message).toContain("check BROWSERLESS_URL and BROWSERLESS_TOKEN");
 	});
 
+	it("reaches a websocket Browserless URL over http or https for the probe", async () => {
+		for (const [given, probed] of [["ws://browserless:3000/chromium", "http://browserless:3000/chromium"], ["wss://browserless.example/chromium", "https://browserless.example/chromium"], ["https://browserless.example/chromium", "https://browserless.example/chromium"]] as const) {
+			const { lines, log } = quiet();
+			const seen: string[] = [];
+			await probeWebServices({ browserlessUrl: given }, log, fakeFetch(async (input) => {
+				seen.push(String(input));
+				return new Response("ok", { status: 200 });
+			}));
+			expect(seen, given).toEqual([probed]);
+			expect(lines.map((line) => line.level)).toEqual(["info"]);
+		}
+	});
+
 	it("probes nothing when no service is configured", async () => {
 		const { lines, log } = quiet();
 		let asked = 0;

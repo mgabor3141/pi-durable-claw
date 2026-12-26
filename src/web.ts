@@ -412,7 +412,9 @@ export async function probeWebServices(options: WebProbeOptions, log: WebProbeLo
 		const endpoint = new URL(options.browserlessUrl);
 		if (options.browserlessToken !== undefined && options.browserlessToken !== "") endpoint.searchParams.set("token", options.browserlessToken);
 		const probeUrl = new URL(endpoint);
-		probeUrl.protocol = endpoint.protocol === "wss:" ? "https:" : "http:";
+		// A websocket URL is reached over HTTP for the probe: ws -> http, wss -> https; http(s) stays as it is.
+		if (probeUrl.protocol === "ws:") probeUrl.protocol = "http:";
+		else if (probeUrl.protocol === "wss:") probeUrl.protocol = "https:";
 		probes.push({
 			label: "browser tools: Browserless",
 			setting: "BROWSERLESS_URL",
