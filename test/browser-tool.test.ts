@@ -108,7 +108,7 @@ describe("a thread's browser pages", () => {
 		expect(bridge.tabs[0]!.closes).toBe(0);
 	});
 
-	it("every call on a page counts as use, so the bridge's idle sweep (30 minutes unviewed and unused) leaves it", async () => {
+	it("every call on a page counts as use, so the bridge's idle sweep (unviewed and unused for a while) leaves it", async () => {
 		const bridge = fakeBridge();
 		const { sessions } = sessionsOn(bridge);
 		await sessions.open(THREAD, { url: "https://example.com", maxChars: 100 });
@@ -226,7 +226,7 @@ describe("a thread's browser pages", () => {
 		// The user closes the tab in the panel, or the bridge's sweep does.
 		bridge.tabs[0]!.emit("close");
 		await expect(sessions.read(THREAD, "tab1")).rejects.toThrow(
-			'browser page tab1 is closed: its tab was closed, by the user in the Browser panel or after 30 minutes with nobody viewing or using it. It was at "https://shop.example/cart". Open it again with browser_open; cookies and logins are still in the browser.',
+			'browser page tab1 is closed: its tab was closed, by the user in the Browser panel, or by the browser\'s idle sweep (a tab nobody viewed or used for a while). It was at "https://shop.example/cart". Open it again with browser_open; cookies and logins are still in the browser.',
 		);
 		expect(await sessions.close(THREAD, "tab1")).toContain("its tab was closed");
 		// The other page is untouched.
@@ -366,7 +366,7 @@ describe("browser tool schemas", () => {
 describe("what the model is told about the browser", () => {
 	it("the catalog's one line says that a new tab does not replace the others", () => {
 		expect(summaryOf(BROWSER_OPEN_TOOL_DESCRIPTION)).toBe(
-			"Open a page in a new tab of the user's browser, beside the tabs already open, for clicking, typing, JavaScript, or a screenshot.",
+			"Open a page in a new tab of the server browser shown in T3's Browser panel, beside the tabs already open, for clicking, typing, JavaScript, or a screenshot.",
 		);
 	});
 
