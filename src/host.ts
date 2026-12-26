@@ -29,6 +29,7 @@ import { McpOAuth } from "./mcp/oauth.ts";
 import { OAUTH_CALLBACK_PATH, oauthRoutes } from "./mcp/callback.ts";
 import { SecretStore, withSecrets, withThreadSecrets } from "./secrets.ts";
 import { connectWorkspace, ensureKeypair, WORKSPACE_HOME, workspaceEnv, workspaceTarget } from "./workspace.ts";
+import { workspaceTerminalBackend } from "./terminal.ts";
 import { setting, settingList } from "./env.ts";
 import { browserFallbackEnabled, probeWebServices, webConfig } from "./web.ts";
 import { BrowserBroker, browserEndpoint } from "./browser-broker.ts";
@@ -316,6 +317,8 @@ async function main(): Promise<void> {
 			// T3 works in the workspace container, with `/` as its root: every absolute path in the protocol is an
 			// environment path, and there is no harness-filesystem fallback.
 			env,
+			// Integrated terminal shells run in that same workspace container, through pi-env's PTY daemon.
+			terminal: workspaceTerminalBackend(workspace.connection, env),
 			listen,
 			label: LABEL,
 			// CLAW_WEB_APP: a build of your own, or none; unset, the bridge serves the T3 web app it comes with.
