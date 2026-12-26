@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { assertFetchableUrl, searchWeb, fetchWeb, webConfig, webTools } from "../src/web.ts";
+import { assertFetchableUrl, browserFallbackEnabled, probeWebServices, searchWeb, fetchWeb, webConfig, webTools } from "../src/web.ts";
 
 const SEARXNG = "http://searxng:8080";
 const READER = "http://reader:8000";
@@ -43,10 +43,38 @@ describe("web search", () => {
 		expect(out.results[0].snippet).toHaveLength(500);
 	});
 
-	it("reports backend errors with the response detail", async () => {
+	it("reports backend errors with the target URL and the response detail", async () => {
 		await expect(
 			searchWeb(SEARXNG, "fail", { fetch: fakeFetch(async () => response({ detail: "engine unavailable" }, 502)) }),
-		).rejects.toThrow("searxng returned HTTP 502: engine unavailable");
+		).rejects.toThrow("searxng at http://searxng:8080/search?q=fail&format=json returned HTTP 502: engine unavailable");
+	});
+
+	it("names the target URL and the cause under a failed request instead of bare \"fetch failed\"", async () => {
+		// As Node's fetch rejects: a TypeError with the system error (and its code) as its cause.
+		const failure = (code: string, message: string) => fakeFetch(async () => {
+			throw new TypeError("fetch failed", { cause: Object.assign(new Error(message), { code }) });
+		});
+		await expect(searchWeb(SEARXNG, "dns", { fetch: failure("ENOTFOUND", "getaddrinfo ENOTFOUND searxng") })).rejects.toThrow(
+			"searxng at http://searxng:8080/search?q=dns&format=json failed: DNS lookup failed (ENOTFOUND)",
+		);
+		await expect(searchWeb(SEARXNG, "refused", { fetch: failure("ECONNREFUSED", "connect ECONNREFUSED 127.0.0.1:8080") })).rejects.toThrow(
+			"searxng at http://searxng:8080/search?q=refused&format=json failed: connection refused (ECONNREFUSED)",
+		);
+		// `undici`'s connect timeout (a `cause` of its own), and a body that dies half-way.
+		const nested = fakeFetch(async () => {
+			throw new TypeError("fetch failed", { cause: Object.assign(new Error("Connect Timeout Error"), { code: "UND_ERR_CONNECT_TIMEOUT" }) });
+		});
+		await expect(searchWeb(SEARXNG, "slow", { fetch: nested })).rejects.toThrow("searxng at http://searxng:8080/search?q=slow&format=json failed: connection timed out (UND_ERR_CONNECT_TIMEOUT)");
+		await expect(
+			searchWeb(SEARXNG, "half", { fetch: fakeFetch(async () => ({ ok: true, status: 200, text: async () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) }); } }) as unknown as Response) }),
+		).rejects.toThrow("searxng at http://searxng:8080/search?q=half&format=json failed: connection reset (ECONNRESET)");
+	});
+
+	it("says a request timed out, with the URL and the time it was given", async () => {
+		const hanging = fakeFetch(
+			(_input, init) => new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true })),
+		);
+		await expect(searchWeb(SEARXNG, "slow", { fetch: hanging, timeoutMs: 20 })).rejects.toThrow("searxng at http://searxng:8080/search?q=slow&format=json did not answer in time: timed out after 20 ms");
 	});
 
 	it("rejects an empty query", async () => {
@@ -111,6 +139,18 @@ describe("web view", () => {
 			fetchWeb(READER, "https://example.com", { fetch: fakeFetch(async () => response({ url: "https://example.com", markdown: " " })) }),
 		).rejects.toThrow("no readable content");
 	});
+
+	it("names the reader's URL and the cause under a failed request, and the URL of a failed status", async () => {
+		const refused = fakeFetch(async () => {
+			throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+		});
+		await expect(fetchWeb(READER, "https://example.com", { fetch: refused })).rejects.toThrow(
+			"the page reader at http://reader:8000/read failed: connection refused (ECONNREFUSED)",
+		);
+		await expect(
+			fetchWeb(READER, "https://example.com", { fetch: fakeFetch(async () => response({ detail: "upstream blocked" }, 502)) }),
+		).rejects.toThrow("the page reader at http://reader:8000/read returned HTTP 502: upstream blocked");
+	});
 });
 
 describe("what the web tools return", () => {
@@ -139,6 +179,82 @@ describe("what the web tools return", () => {
 	});
 });
 
+describe("the startup check of the web services", () => {
+	const quiet = () => {
+		const lines: { level: string; message: string; fields: Record<string, unknown> | undefined }[] = [];
+		const log = { info: (message: string, fields?: Record<string, unknown>) => void lines.push({ level: "info", message, fields }), warn: (message: string, fields?: Record<string, unknown>) => void lines.push({ level: "warn", message, fields }) };
+		return { lines, log };
+	};
+
+	it("asks each configured service once, without blocking, and says when one answers", async () => {
+		const seen: string[] = [];
+		const { lines, log } = quiet();
+		const request = fakeFetch(async (input) => {
+			seen.push(String(input));
+			return new Response("ok", { status: 200 });
+		});
+		const probing = probeWebServices({ searxngUrl: SEARXNG, readerUrl: READER, browserlessUrl: "ws://browserless:3000/chromium", browserlessToken: "secret-token" }, log, request);
+		// Nothing waited for: the call returned before anything answered (here the fake answers at once).
+		expect(probing).toBeInstanceOf(Promise);
+		await probing;
+		expect(seen).toEqual(["http://searxng:8080/healthz", "http://reader:8000/", "http://browserless:3000/chromium?token=secret-token"]);
+		expect(lines.map((line) => line.level)).toEqual(["info", "info", "info"]);
+		expect(lines.map((line) => line.message)).toEqual([
+			"web_search: SearXNG answers at http://searxng:8080",
+			"web_fetch: the page reader answers at http://reader:8000",
+			"browser tools: Browserless answers at ws://browserless:3000/chromium",
+		]);
+		// The token used in the probe is not in the log line.
+		expect(JSON.stringify(lines)).not.toContain("secret-token");
+	});
+
+	it("warns with the cause and the setting to check when a service does not answer", async () => {
+		const { lines, log } = quiet();
+		const request = fakeFetch(async (input) => {
+			const url = String(input);
+			if (url.startsWith(SEARXNG)) throw new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo ENOTFOUND searxng"), { code: "ENOTFOUND" }) });
+			if (url.startsWith(READER)) throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:8000"), { code: "ECONNREFUSED" }) });
+			throw new TypeError("fetch failed", { cause: Object.assign(new Error("Connect Timeout Error"), { code: "UND_ERR_CONNECT_TIMEOUT" }) });
+		});
+		await probeWebServices({ searxngUrl: SEARXNG, readerUrl: READER, browserlessUrl: "ws://browserless:3000/chromium" }, log, request);
+		expect(lines.map((line) => line.level)).toEqual(["warn", "warn", "warn"]);
+		const [search, reader, browser] = lines.map((line) => line.message);
+		expect(search).toContain("web_search: SearXNG at http://searxng:8080 failed: DNS lookup failed (ENOTFOUND)");
+		expect(search).toContain("check SEARXNG_URL");
+		expect(search).toContain("web_search fails until it answers");
+		expect(reader).toContain("web_fetch: the page reader at http://reader:8000 failed: connection refused (ECONNREFUSED)");
+		expect(reader).toContain("check READER_URL");
+		expect(browser).toContain("browser tools: Browserless at ws://browserless:3000/chromium failed: connection timed out (UND_ERR_CONNECT_TIMEOUT)");
+		expect(browser).toContain("check BROWSERLESS_URL");
+	});
+
+	it("warns about an HTTP answer that is not the service expected: SearXNG's health check, an auth refusal", async () => {
+		const { lines, log } = quiet();
+		const request = fakeFetch(async (input) => {
+			const url = String(input);
+			if (url.startsWith(SEARXNG)) return new Response("not found", { status: 404 });
+			if (url.startsWith(READER)) return new Response("ok", { status: 200 });
+			return new Response("no", { status: 401 });
+		});
+		await probeWebServices({ searxngUrl: SEARXNG, readerUrl: READER, browserlessUrl: "ws://browserless:3000/chromium" }, log, request);
+		expect(lines.map((line) => line.level)).toEqual(["warn", "info", "warn"]);
+		expect(lines[0]!.message).toContain("web_search: SearXNG at http://searxng:8080 answered HTTP 404 for /healthz");
+		expect(lines[0]!.message).toContain("check SEARXNG_URL");
+		expect(lines[2]!.message).toContain("browser tools: Browserless at ws://browserless:3000/chromium answered HTTP 401");
+		expect(lines[2]!.message).toContain("check BROWSERLESS_URL and BROWSERLESS_TOKEN");
+	});
+
+	it("probes nothing when no service is configured", async () => {
+		const { lines, log } = quiet();
+		let asked = 0;
+		await probeWebServices({}, log, fakeFetch(async () => {
+			asked += 1;
+			return new Response("ok");
+		}));
+		expect([asked, lines]).toEqual([0, []]);
+	});
+});
+
 describe("tool registration", () => {
 	it("registers each web tool only when its service is configured, as script-callable only", () => {
 		const tools = webTools({ searxngUrl: SEARXNG, readerUrl: READER });
@@ -153,6 +269,15 @@ describe("tool registration", () => {
 		const properties = (search.parameters as unknown as { properties?: Record<string, unknown> }).properties;
 		expect(Object.keys(properties ?? {})).toEqual(expect.arrayContaining(["query", "maxResults", "timeRange"]));
 		expect(Object.keys(properties ?? {})).not.toEqual(expect.arrayContaining(["max_results", "time_range"]));
+	});
+
+	it("web_fetch's browser fallback is on when Browserless is configured, unless WEB_FETCH_BROWSER_FALLBACK=0", () => {
+		expect(browserFallbackEnabled({}, false)).toBe(false);
+		expect(browserFallbackEnabled({ WEB_FETCH_BROWSER_FALLBACK: "1" }, false)).toBe(false);
+		expect(browserFallbackEnabled({}, true)).toBe(true);
+		expect(browserFallbackEnabled({ WEB_FETCH_BROWSER_FALLBACK: "" }, true)).toBe(true);
+		expect(browserFallbackEnabled({ WEB_FETCH_BROWSER_FALLBACK: "1" }, true)).toBe(true);
+		expect(browserFallbackEnabled({ WEB_FETCH_BROWSER_FALLBACK: "0" }, true)).toBe(false);
 	});
 
 	it("reads its services from the environment: unset or empty is off, a malformed URL fails loudly", () => {

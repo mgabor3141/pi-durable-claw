@@ -541,9 +541,9 @@ services, not cloud APIs, that you run; like every outside service, each tool is
   the tools are not offered, and the harness logs that at start. `BROWSER_LOCAL_HOSTS` is an optional comma-separated
   allowlist for the browser only; a deployment can set `workspace` so the agent can open its own local dev server.
   `web_fetch` never uses that allowlist.
-- With `WEB_FETCH_BROWSER_FALLBACK=1` (and `BROWSERLESS_URL`), a `web_fetch` the reader cannot answer is read once more
-  in a temporary tab of that browser: a fresh context, never the profile, closed when the read ends, two at a time and
-  one per site, 30 seconds each. Every request the tab makes passes the same URL check as `web_fetch`, and so does the
+- With `BROWSERLESS_URL` set, a `web_fetch` the reader cannot answer is read once more in a temporary tab of that
+  browser (on by default; `WEB_FETCH_BROWSER_FALLBACK=0` turns the fallback off): a fresh context, never the profile,
+  closed when the read ends, two at a time and one per site, 30 seconds each. Every request the tab makes passes the same URL check as `web_fetch`, and so does the
   page it ends on. The answer is the page's visible text. A site that blocks it (403/429, or a Cloudflare, DataDome,
   PerimeterX, Akamai or Imperva page) is left alone for a day, then two, four, up to fourteen; timeouts and 5xx for
   ten minutes and up. The state is `t3/browser-ledger.json`, and every attempt is a line of `t3/browser-fetch.jsonl`.
@@ -558,7 +558,10 @@ a name that answers with a private address (a public one, or a container's writt
 a redirect or a link a page follows in the agent's browser, or what `browser_act`'s `evaluate` does. It is no network
 boundary: where the reader or Browserless can reach what the agent should not, keep that out at the network. Backend
 calls are bounded in size and time. If a service is absent or the request fails, the tool returns the backend error
-instead of inventing a result.
+instead of inventing a result: it names the service's URL and the cause under it (a DNS failure, a refused
+connection, a timeout, or the HTTP status), not bare `fetch failed`. At startup the host also checks each configured
+service (`SEARXNG_URL`, `READER_URL`, `BROWSERLESS_URL`) once, without blocking startup, and logs a warning with the
+setting to check when it does not answer.
 
 The browser is for interaction, not reading. `web_fetch` is the cheap, stateless path and should be the default;
 use the browser when a page needs clicks, typing, JavaScript, a screenshot, or a short interactive test. A

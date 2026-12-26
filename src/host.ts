@@ -30,7 +30,7 @@ import { OAUTH_CALLBACK_PATH, oauthRoutes } from "./mcp/callback.ts";
 import { SecretStore, withSecrets, withThreadSecrets } from "./secrets.ts";
 import { connectWorkspace, ensureKeypair, WORKSPACE_HOME, workspaceEnv, workspaceTarget } from "./workspace.ts";
 import { setting, settingList } from "./env.ts";
-import { webConfig } from "./web.ts";
+import { browserFallbackEnabled, probeWebServices, webConfig } from "./web.ts";
 import { BrowserBroker, browserEndpoint } from "./browser-broker.ts";
 import { deviceName, readRemoteEnabled, readStatusFile, statusFile, Tailnet, tailnetUrl, writeRemoteEnabled, type TailnetStatus } from "./tailnet.ts";
 import { attachT3, DESKTOP_APP_ORIGIN, mintPairingCode } from "@mgabor3141/pi-durable-t3";
@@ -190,9 +190,27 @@ async function main(): Promise<void> {
 	const web = webConfig(process.env);
 	if (web.searxngUrl === undefined) log.info("web_search off: SEARXNG_URL is not set");
 	if (web.readerUrl === undefined) log.info("web_fetch off: READER_URL is not set");
-	// web_fetch's browser fallback: a fresh-context tab when the reader fails. Off unless asked for.
-	const browserFallback = broker !== undefined && setting(process.env, "WEB_FETCH_BROWSER_FALLBACK") === "1" ? broker : undefined;
-	if (web.readerUrl !== undefined && browserFallback === undefined) log.info("web_fetch has no browser fallback: it needs BROWSERLESS_URL and WEB_FETCH_BROWSER_FALLBACK=1");
+	// web_fetch's browser fallback: a fresh-context tab when the reader fails. On when Browserless is configured,
+	// unless WEB_FETCH_BROWSER_FALLBACK=0 turns it off.
+	const browserFallback = browserFallbackEnabled(process.env, broker !== undefined) ? broker : undefined;
+	if (web.readerUrl !== undefined && browserFallback === undefined) {
+		log.info(
+			broker === undefined
+				? "web_fetch has no browser fallback: it needs BROWSERLESS_URL"
+				: "web_fetch has no browser fallback: WEB_FETCH_BROWSER_FALLBACK=0 turns it off",
+		);
+	}
+	// One non-blocking check of the configured services: an unreachable one is logged with why and the setting to
+	// check, before the first tool call finds out. Nothing waits for it.
+	void probeWebServices(
+		{
+			...(web.searxngUrl === undefined ? {} : { searxngUrl: web.searxngUrl }),
+			...(web.readerUrl === undefined ? {} : { readerUrl: web.readerUrl }),
+			...(browserlessUrl === undefined ? {} : { browserlessUrl }),
+			...(browserlessToken === undefined ? {} : { browserlessToken }),
+		},
+		log,
+	).catch((error: unknown) => log.warn("web service check failed", { error: String(error) }));
 	// Notifications on your phone are ntfy, which you run yourself too (`ntfy.ts`): the bridge decides when a user who
 	// is not looking at T3 is told, and this sends it. Without NTFY_URL nobody is told.
 	const ntfy = ntfyConfig(process.env);

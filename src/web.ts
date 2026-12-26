@@ -95,6 +95,66 @@ function fetcher(options: WebRequestOptions): typeof fetch {
 	return options.fetch ?? fetch;
 }
 
+/** Node's fetch failures, by the code in their `cause` chain, in the words the agent and the log read. */
+const NETWORK_CODES: Readonly<Record<string, string>> = {
+	ENOTFOUND: "DNS lookup failed",
+	EAI_AGAIN: "DNS lookup failed (temporarily)",
+	ECONNREFUSED: "connection refused",
+	ECONNRESET: "connection reset",
+	ETIMEDOUT: "connection timed out",
+	EHOSTUNREACH: "host unreachable",
+	ENETUNREACH: "network unreachable",
+	EPIPE: "connection closed",
+	UND_ERR_CONNECT_TIMEOUT: "connection timed out",
+	UND_ERR_HEADERS_TIMEOUT: "no response in time",
+	UND_ERR_BODY_TIMEOUT: "response body timed out",
+	UND_ERR_SOCKET: "connection closed",
+};
+
+/** The cause under a failed `fetch`: a recognised code (a DNS failure, a refused connection, a timeout), or the
+ * innermost message when there is none. "fetch failed" alone says nothing. */
+export function networkFailure(error: unknown): string {
+	const codes: string[] = [];
+	const messages: string[] = [];
+	const visit = (value: unknown, depth: number): void => {
+		if (depth > 8 || value === undefined || value === null) return;
+		if (typeof value !== "object") {
+			if (typeof value === "string" && value !== "") messages.push(value);
+			return;
+		}
+		const record = value as { code?: unknown; message?: unknown; cause?: unknown; errors?: unknown; name?: unknown };
+		if (typeof record.code === "string" && record.code !== "") codes.push(record.code);
+		if (typeof record.name === "string" && record.name === "TimeoutError") codes.push("TIMEOUT");
+		if (typeof record.message === "string" && record.message !== "" && record.message !== "fetch failed") messages.push(record.message);
+		if (Array.isArray(record.errors)) for (const entry of record.errors) visit(entry, depth + 1);
+		visit(record.cause, depth + 1);
+	};
+	visit(error, 0);
+	const known = codes.find((code) => code === "TIMEOUT" || NETWORK_CODES[code] !== undefined) ?? codes[0];
+	if (known === "TIMEOUT") return "timed out";
+	if (known !== undefined) return `${NETWORK_CODES[known] ?? "request failed"} (${known})`;
+	return messages[0] ?? "unknown error";
+}
+
+function duration(ms: number): string {
+	return ms >= 1_000 ? `${Number((ms / 1_000).toFixed(1))} s` : `${ms} ms`;
+}
+
+/** A failed request to a web service (or the backend answering with a status): the service and its URL, and what went
+ * wrong under it, as the agent reads it. The original error stays the `cause`. */
+export function requestFailure(service: string, url: string, error: unknown, options: { readonly timeoutMs?: number; readonly signal?: AbortSignal } = {}): Error {
+	const target = `${service} at ${url}`;
+	if (options.signal?.aborted === true) {
+		const reason = options.signal.reason;
+		const why = reason instanceof Error ? reason.message : reason === undefined ? "stopped" : String(reason);
+		return new Error(`${target} was stopped: ${why}`, { cause: error });
+	}
+	const failure = networkFailure(error);
+	const timedOut = failure === "timed out" || (error instanceof Error && error.name === "TimeoutError");
+	if (timedOut) return new Error(`${target} did not answer in time: timed out${options.timeoutMs === undefined ? "" : ` after ${duration(options.timeoutMs)}`}`, { cause: error });
+	return new Error(`${target} failed: ${failure}`, { cause: error });
+}
+
 function errorDetail(body: string): string {
 	try {
 		const value = JSON.parse(body) as { detail?: unknown; error?: unknown };
@@ -221,21 +281,32 @@ export async function searchWeb(
 	url.searchParams.set("format", "json");
 	if (options.timeRange !== undefined) url.searchParams.set("time_range", options.timeRange);
 
-	const response = await fetcher(options)(url, {
-		headers: { accept: "application/json" },
-		signal: requestSignal(options, DEFAULT_SEARCH_TIMEOUT_MS),
-	});
-	const body = await response.text();
-	if (!response.ok) throw new Error(`searxng returned HTTP ${response.status}: ${errorDetail(body)}`);
+	const timeoutMs = options.timeoutMs ?? DEFAULT_SEARCH_TIMEOUT_MS;
+	let response: Response;
+	try {
+		response = await fetcher(options)(url, {
+			headers: { accept: "application/json" },
+			signal: requestSignal(options, DEFAULT_SEARCH_TIMEOUT_MS),
+		});
+	} catch (error) {
+		throw requestFailure("searxng", url.toString(), error, { timeoutMs, signal: options.signal });
+	}
+	let body: string;
+	try {
+		body = await response.text();
+	} catch (error) {
+		throw requestFailure("searxng", url.toString(), error, { timeoutMs, signal: options.signal });
+	}
+	if (!response.ok) throw new Error(`searxng at ${url.toString()} returned HTTP ${response.status}: ${errorDetail(body)}`);
 
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(body);
 	} catch {
-		throw new Error("searxng returned invalid JSON");
+		throw new Error(`searxng at ${url.toString()} returned invalid JSON`);
 	}
 	const rows = (parsed as { results?: unknown }).results;
-	if (!Array.isArray(rows)) throw new Error("searxng returned no results array");
+	if (!Array.isArray(rows)) throw new Error(`searxng at ${url.toString()} returned no results array`);
 
 	const results = rows.slice(0, count).map((row): SearchResult => {
 		const item = row as Record<string, unknown>;
@@ -252,21 +323,33 @@ export async function searchWeb(
 
 export async function fetchWeb(readerUrl: string, value: string, options: WebRequestOptions = {}): Promise<WebFetchOutput> {
 	const url = assertFetchableUrl(value);
-	const response = await fetcher(options)(`${readerUrl}/read`, {
-		method: "POST",
-		headers: { "content-type": "application/json", accept: "application/json" },
-		body: JSON.stringify({ url }),
-		signal: requestSignal(options, DEFAULT_READ_TIMEOUT_MS),
-	});
-	const body = await response.text();
-	if (body.length > MAX_RESPONSE_CHARS) throw new Error(`reader response is too large (${body.length} chars)`);
-	if (!response.ok) throw new Error(`reader returned HTTP ${response.status}: ${errorDetail(body)}`);
+	const readUrl = `${readerUrl}/read`;
+	const timeoutMs = options.timeoutMs ?? DEFAULT_READ_TIMEOUT_MS;
+	let response: Response;
+	try {
+		response = await fetcher(options)(readUrl, {
+			method: "POST",
+			headers: { "content-type": "application/json", accept: "application/json" },
+			body: JSON.stringify({ url }),
+			signal: requestSignal(options, DEFAULT_READ_TIMEOUT_MS),
+		});
+	} catch (error) {
+		throw requestFailure("the page reader", readUrl, error, { timeoutMs, signal: options.signal });
+	}
+	let body: string;
+	try {
+		body = await response.text();
+	} catch (error) {
+		throw requestFailure("the page reader", readUrl, error, { timeoutMs, signal: options.signal });
+	}
+	if (body.length > MAX_RESPONSE_CHARS) throw new Error(`the page reader at ${readUrl} answered too large a page (${body.length} chars)`);
+	if (!response.ok) throw new Error(`the page reader at ${readUrl} returned HTTP ${response.status}: ${errorDetail(body)}`);
 
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(body);
 	} catch {
-		throw new Error("reader returned invalid JSON");
+		throw new Error(`the page reader at ${readUrl} returned invalid JSON`);
 	}
 	const result = parsed as { url?: unknown; markdown?: unknown };
 	const finalUrl = typeof result.url === "string" ? result.url : url;
@@ -274,8 +357,96 @@ export async function fetchWeb(readerUrl: string, value: string, options: WebReq
 	// workspace network, so apply the same check to the final URL.
 	assertFetchableUrl(finalUrl);
 	const markdown = typeof result.markdown === "string" ? result.markdown.trim() : "";
-	if (markdown === "") throw new Error(`reader found no readable content at ${url}`);
+	if (markdown === "") throw new Error(`the page reader found no readable content at ${url}`);
 	return { url, finalUrl, markdown };
+}
+
+/** Whether `web_fetch` falls back to a browser tab (`browserFallback`): on when Browserless is configured, unless
+ * `WEB_FETCH_BROWSER_FALLBACK=0` turns it off. */
+export function browserFallbackEnabled(env: Env, browserlessConfigured: boolean): boolean {
+	if (!browserlessConfigured) return false;
+	return setting(env, "WEB_FETCH_BROWSER_FALLBACK") !== "0";
+}
+
+export interface WebProbeLog {
+	info(message: string, fields?: Record<string, unknown>): void;
+	warn(message: string, fields?: Record<string, unknown>): void;
+}
+
+export interface WebProbeOptions {
+	readonly searxngUrl?: string;
+	readonly readerUrl?: string;
+	readonly browserlessUrl?: string;
+	readonly browserlessToken?: string;
+}
+
+/**
+ * At startup, one non-blocking connectivity check of each configured web service: an HTTP request to its address
+ * (SearXNG's `/healthz`, the reader's root, Browserless's websocket URL as http(s)). Nothing waits for it. A service
+ * that does not answer is logged with why (DNS, refused, timeout) and the setting to check, before the first tool call
+ * finds out; one that answers is logged as reachable.
+ */
+export async function probeWebServices(options: WebProbeOptions, log: WebProbeLog, request: typeof fetch = fetch, timeoutMs = 5_000): Promise<void> {
+	const probes: { readonly label: string; readonly setting: string; readonly tokenSetting?: string; readonly display: string; readonly url: string; readonly consequence: string; readonly okStatus?: number }[] = [];
+	if (options.searxngUrl !== undefined) {
+		probes.push({
+			label: "web_search: SearXNG",
+			setting: "SEARXNG_URL",
+			display: options.searxngUrl,
+			url: `${options.searxngUrl}/healthz`,
+			consequence: "web_search fails until it answers",
+			okStatus: 200,
+		});
+	}
+	if (options.readerUrl !== undefined) {
+		probes.push({
+			label: "web_fetch: the page reader",
+			setting: "READER_URL",
+			display: options.readerUrl,
+			url: `${options.readerUrl}/`,
+			consequence: "web_fetch fails until it answers (with a browser fallback on, it may still read pages)",
+		});
+	}
+	if (options.browserlessUrl !== undefined) {
+		// The token (when one is set) goes in the query as the broker sends it; the log shows the address without it.
+		const endpoint = new URL(options.browserlessUrl);
+		if (options.browserlessToken !== undefined && options.browserlessToken !== "") endpoint.searchParams.set("token", options.browserlessToken);
+		const probeUrl = new URL(endpoint);
+		probeUrl.protocol = endpoint.protocol === "wss:" ? "https:" : "http:";
+		probes.push({
+			label: "browser tools: Browserless",
+			setting: "BROWSERLESS_URL",
+			tokenSetting: "BROWSERLESS_TOKEN",
+			display: `${endpoint.origin}${endpoint.pathname}`,
+			url: probeUrl.toString(),
+			consequence: "the browser tools and T3's Browser panel fail until it answers",
+		});
+	}
+	await Promise.all(
+		probes.map(async (probe) => {
+			const fields = { setting: probe.setting, url: probe.display };
+			let response: Response;
+			try {
+				response = await request(probe.url, { method: "GET", signal: AbortSignal.timeout(timeoutMs) });
+				await response.body?.cancel().catch(() => undefined);
+			} catch (error) {
+				const failure = requestFailure(probe.label, probe.display, error, { timeoutMs });
+				log.warn(`${failure.message}; check ${probe.setting} and that the service is running: ${probe.consequence}`, { ...fields, error: networkFailure(error) });
+				return;
+			}
+			const status = response.status;
+			if (probe.okStatus !== undefined && status !== probe.okStatus) {
+				const path = new URL(probe.url).pathname;
+				log.warn(`${probe.label} at ${probe.display} answered HTTP ${status} for ${path}: check ${probe.setting} (is it the service's root?): ${probe.consequence}`, { ...fields, status });
+			} else if (status === 401 || status === 403) {
+				log.warn(`${probe.label} at ${probe.display} answered HTTP ${status}: check ${probe.setting}${probe.tokenSetting === undefined ? "" : ` and ${probe.tokenSetting}`}: ${probe.consequence}`, { ...fields, status });
+			} else if (status >= 500) {
+				log.warn(`${probe.label} at ${probe.display} answered HTTP ${status}: check ${probe.setting}: ${probe.consequence}`, { ...fields, status });
+			} else {
+				log.info(`${probe.label} answers at ${probe.display}`, { ...fields, status });
+			}
+		}),
+	);
 }
 
 /** `web_search` and `web_fetch`, each only when its service is configured. */

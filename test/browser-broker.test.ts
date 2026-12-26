@@ -251,7 +251,7 @@ describe("web_fetch's browser fallback", () => {
 		await expect(fetchWithFallback("http://reader:8000", "https://www.g2.com/", {
 			fetchPage: async (url) => ({ ok: false, outcome: "cooldown", url, domain: "g2.com", retryAt, ms: 0 }),
 		}, { fetch: reader(502, { detail: "upstream returned 403" }) })).rejects.toThrow(
-			"reader returned HTTP 502: upstream returned 403; in the browser: not tried: the site blocked earlier attempts, so it is left alone until 2026-11-24T12:00:00.000Z",
+			"the page reader at http://reader:8000/read returned HTTP 502: upstream returned 403; in the browser: not tried: the site blocked earlier attempts, so it is left alone until 2026-11-24T12:00:00.000Z",
 		);
 		await expect(fetchWithFallback("http://reader:8000", "https://www.etsy.com/", {
 			fetchPage: async (url) => ({ ok: false, outcome: "challenge", vendor: "datadome", url, domain: "etsy.com", status: 403, ms: 0 }),
