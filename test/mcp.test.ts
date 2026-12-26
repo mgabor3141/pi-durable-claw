@@ -284,6 +284,22 @@ describe("MCP prompt section", () => {
 		);
 	});
 
+	it("marks a server that cannot be used now, and leaves a connected one as it was", () => {
+		const text = mcpServersSection([
+			{ name: "docs", namespace: "mcp__docs", description: "Documentation" },
+			{ name: "github", namespace: "mcp__github", unavailable: "needs a sign-in" },
+			{ name: "linear", namespace: "mcp__linear", description: "Issues", unavailable: "not connected" },
+		]);
+		expect(text).toBe(
+			[
+				'Your MCP servers (~/.mcp.json), as of this prompt. Call their tools from codemode: await api("<server>") lists them, and await api({ query, namespace }) searches them; the mcp tool\'s status says which servers are connected.',
+				"- docs (mcp__docs): Documentation",
+				"- github (mcp__github) — not available now: needs a sign-in",
+				"- linear (mcp__linear): Issues — not available now: not connected",
+			].join("\n"),
+		);
+	});
+
 	it("returns undefined without servers", () => {
 		expect(mcpServersSection([])).toBeUndefined();
 	});

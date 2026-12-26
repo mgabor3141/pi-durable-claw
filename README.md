@@ -658,10 +658,12 @@ Scripts call every MCP tool. `exposure: "hidden"` (per server, or per tool with 
 patterns) makes a tool unreachable; `"codemode"` is the default.
 
 The system prompt names the configured servers with their `description`, as `~/.mcp.json` had them when the prompt was
-rendered (see [A fixed system prompt](#a-fixed-system-prompt)). Scripts find the tools with `await api("<server>")` and
-`await api({ query, namespace })`. A successful connect installs the server's tools, callable at once. A server
-that fails to connect, or drops later, is logged and reconnected in the background (after 5 s, 15 s, 1 min, then
-every 5 min); its tools appear once it is back.
+rendered (see [A fixed system prompt](#a-fixed-system-prompt)); a server that cannot be used now is marked there as
+`not available now: needs a sign-in` or `not connected` when the prompt is rendered afresh (a reload, a compaction,
+or a refresh for a model that takes mid-conversation system messages). Scripts find the tools with
+`await api("<server>")` and `await api({ query, namespace })`. A successful connect installs the server's tools,
+callable at once. A server that fails to connect, or drops later, is logged and reconnected in the background (after
+5 s, 15 s, 1 min, then every 5 min); its tools appear once it is back.
 
 Over HTTP a server that went away is not noticed until it is asked: it counts as connected from its `initialize` on.
 A server that restarted no longer knows the session it gave (it answers 404, and had not run the call). The call
@@ -669,8 +671,11 @@ that finds out connects again, which lists the tools the server has now, and is 
 of a client. A script sees only its result.
 
 `mcp({ action: "status" })` answers what is live: the configuration read afresh, its problems, and each server's
-connection, error and tool count, once a connection in progress has settled. Each connected server is asked for a
-sign of life (a `ping`, waited for 5 s). One that restarted is connected again, so its tools are the current ones
+connection, error and tool count, once a connection in progress has settled. A server that needs a sign-in is
+`failed` with the sign-in error, never `connected`: one that lets the connection through but refuses the tool
+listing for want of a token is failed the same way, with no tools registered, as distinct from a connected server
+that offers no tools (`connected`, `tools: 0`). Each connected server is asked for a sign of life (a `ping`,
+waited for 5 s). One that restarted is connected again, so its tools are the current ones
 with no call made. One that does not answer is listed as `unreachable` with the error, and is left as it is for the
 call that reaches it. The agent calls it after editing `~/.mcp.json`.
 

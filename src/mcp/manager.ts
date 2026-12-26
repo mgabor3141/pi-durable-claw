@@ -486,7 +486,7 @@ export class McpManager {
 		return this.options.oauth !== undefined && usesOAuth(config) && needsSignIn(error);
 	}
 
-	/** The configured servers scripts can call, as ~/.mcp.json describes them (connected or not). */
+	/** The configured servers scripts can call, as ~/.mcp.json describes them, with why a server cannot be used now. */
 	private summaries(): McpServerSummary[] {
 		return [...this.states.values()]
 			.filter((state) => enabled(state.entry.config) && hasCallableTools(state.entry.config))
@@ -494,6 +494,7 @@ export class McpManager {
 				name: state.entry.name,
 				namespace: state.entry.namespace,
 				...(state.entry.config.description === undefined ? {} : { description: state.entry.config.description }),
+				...(state.status === "connected" ? {} : { unavailable: state.needsSignIn === true ? "needs a sign-in" : "not connected" }),
 			}));
 	}
 
@@ -608,8 +609,18 @@ export class McpManager {
 			state.status = "connected";
 			this.options.logger?.info("MCP tools loaded", { server: state.entry.name, tools: tools.length });
 		} catch (error) {
-			state.error = this.said(error);
-			this.options.logger?.warn("MCP tool listing failed", { server: state.entry.name, error: state.error });
+			// A listing the server refused for want of a sign-in is not a connected server with no tools: it needs a
+			// sign-in (as a refused connect does), and retrying cannot help until one completes.
+			if (this.asksSignIn(state.entry.config, error)) {
+				state.tools = [];
+				state.status = "failed";
+				state.needsSignIn = true;
+				state.error = mcpNeedsSignIn(state.entry.name);
+				this.options.logger?.warn("MCP server needs a sign-in", { server: state.entry.name, error: this.said(error) });
+			} else {
+				state.error = this.said(error);
+				this.options.logger?.warn("MCP tool listing failed", { server: state.entry.name, error: state.error });
+			}
 		}
 		// Removed while it listed: drop() may already have uninstalled the extension before the listing failed.
 		if (state.dropped !== true) this.install(state);

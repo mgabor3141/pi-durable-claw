@@ -1,7 +1,8 @@
 /**
  * The `mcp-servers` system prompt section: the servers in ~/.mcp.json whose tools scripts can call, each with the
- * description its entry gives. It is rendered with the rest of the prompt and kept for the thread, so it comes from the
- * configuration, not from what is connected at the moment; the `mcp` tool's status says that.
+ * description its entry gives. It is rendered with the rest of the prompt and kept for the thread; when the prompt is
+ * refreshed (`fixed-prompt.ts`) the section is rendered afresh from the manager's live state, so a server that cannot
+ * be used now is marked as such. The `mcp` tool's status has the details.
  */
 
 import { MCP_SERVERS_INTRO } from "../prompts.ts";
@@ -10,6 +11,8 @@ export interface McpServerSummary {
 	readonly name: string;
 	readonly namespace: string;
 	readonly description?: string;
+	/** Why the server cannot be used now ("needs a sign-in", "not connected"), when it cannot. */
+	readonly unavailable?: string;
 }
 
 const MAX_DESCRIPTION_CHARS = 250;
@@ -26,7 +29,8 @@ export function mcpServersSection(servers: readonly McpServerSummary[]): string 
 		.toSorted((a, b) => a.name.localeCompare(b.name))
 		.map((server) => {
 			const description = server.description === undefined ? "" : firstLine(server.description);
-			return `- ${server.name} (${server.namespace})${description === "" ? "" : `: ${description}`}`;
+			const availability = server.unavailable === undefined || server.unavailable === "" ? "" : ` — not available now: ${server.unavailable}`;
+			return `- ${server.name} (${server.namespace})${description === "" ? "" : `: ${description}`}${availability}`;
 		});
 	return [MCP_SERVERS_INTRO, ...lines].join("\n");
 }

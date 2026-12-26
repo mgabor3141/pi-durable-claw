@@ -219,6 +219,35 @@ async function signedIn(options: { tools?: string[]; refreshTokens?: boolean; ti
 	return setup;
 }
 
+it("a connect whose tool listing needs a sign-in is failed with that, not connected with zero tools; a connected server with no tools is connected", async () => {
+	// The server lets a connection and `initialize` through without a token, but refuses the tool listing: the
+	// connection is open, and the server still needs a sign-in.
+	const { fake, manager, mcp, approve, whoami } = await withOAuth({ prepare: (server) => { server.openConnect = true; server.toolsNeedSignIn = true; } });
+	expect(manager.status("docs")).toEqual({ status: "failed", error: NEEDS_SIGN_IN });
+	const listed = await mcp({ action: "status" });
+	expect(listed.servers).toEqual([{ name: "docs", namespace: "mcp__docs", status: "failed", error: NEEDS_SIGN_IN, tools: 0 }]);
+	expect(listed.problems).toEqual([`server "docs" is not connected: ${NEEDS_SIGN_IN}`]);
+	// Nothing is registered, and a call says what to do rather than reporting a connected server with no tools.
+	await expect(whoami()).rejects.toThrow(NEEDS_SIGN_IN);
+	// The prompt section names it as unavailable until a sign-in.
+	const section = () => manager.extension().sections?.[0]?.render({} as never, {} as never);
+	expect(await section()).toContain("- docs (mcp__docs) — not available now: needs a sign-in");
+	const login = await mcp({ action: "login", server: "docs" });
+	expect(await approve(login.signInUrl)).toBe("docs");
+	expect(manager.status("docs")).toEqual({ status: "connected" });
+	expect(await whoami()).toBe("you hold access-token-1-abcdef");
+	expect(await section(), "connected: no annotation").not.toContain("not available now");
+	expect(fake.calls).toBe(1);
+
+	// A server that genuinely offers no tools is connected, with zero tools: distinct from needing a sign-in.
+	const empty = await withOAuth({ prepare: (server) => { server.tools = []; } });
+	const emptyLogin = await empty.mcp({ action: "login", server: "docs" });
+	expect(await empty.approve(emptyLogin.signInUrl)).toBe("docs");
+	expect(empty.manager.status("docs")).toEqual({ status: "connected" });
+	const emptyListed = await empty.mcp({ action: "status" });
+	expect(emptyListed.servers).toEqual([{ name: "docs", namespace: "mcp__docs", status: "connected", tools: 0 }]);
+});
+
 it("a sign-in the server no longer accepts is told with what to do, and the next sign-in starts from nothing", async () => {
 	const { fake, manager, mcp, approve, whoami } = await signedIn();
 	// The sign-in ends (T3's lasts 30 days, or the user revoked it), and nothing renews it.

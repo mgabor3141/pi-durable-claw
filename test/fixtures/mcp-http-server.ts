@@ -37,6 +37,8 @@ export interface FakeMcpServer {
 		readonly needScope: Set<string>;
 		/** Whether anyone may connect and list the tools: a token is asked for a call alone. */
 		openConnect: boolean;
+		/** Whether listing tools (with `openConnect`) still asks for a token: the connect succeeds and the listing is refused. */
+		toolsNeedSignIn: boolean;
 		/** What the next call waits for before the server looks at it (a request that is slow to arrive). */
 		nextCallAfter: Promise<void> | undefined;
 		/** The pings that reached it, whether it answers them (a server need not know `ping`), and what an answer waits for first. */
@@ -73,6 +75,7 @@ export async function fakeMcpServer(options: { refreshTokens?: boolean } = {}): 
 		calls: 0,
 		needScope: new Set(),
 		openConnect: false,
+		toolsNeedSignIn: false,
 		nextCallAfter: undefined,
 		pings: 0,
 		knowsPing: true,
@@ -177,7 +180,10 @@ export async function fakeMcpServer(options: { refreshTokens?: boolean } = {}): 
 				await fake.pingAfter;
 				return fake.knowsPing ? answer({}) : json(200, { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found: ping" } });
 			}
-			if (message.method === "tools/list") return answer({ tools: fake.tools.map((name) => ({ name, inputSchema: { type: "object", properties: {} } })) });
+			if (message.method === "tools/list") {
+				if (fake.toolsNeedSignIn && !signedIn) return empty(401, { "www-authenticate": challenge });
+				return answer({ tools: fake.tools.map((name) => ({ name, inputSchema: { type: "object", properties: {} } })) });
+			}
 			if (!signedIn) return empty(401, { "www-authenticate": challenge });
 			if (fake.needScope.has(message.params?.name ?? "")) return moreScope();
 			fake.calls += 1;
