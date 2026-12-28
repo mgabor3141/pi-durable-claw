@@ -94,7 +94,7 @@ Edit a single file using exact text replacement. Every edits[].oldText must matc
 }
 
 ## bash
-Execute a bash command in the current working directory. Returns combined stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.
+Execute a bash command in the current working directory. Returns combined stdout and stderr. The output you see is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.
 {
   "type": "object",
   "properties": {
