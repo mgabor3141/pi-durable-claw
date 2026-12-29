@@ -682,6 +682,22 @@ waited for 5 s). One that restarted is connected again, so its tools are the cur
 with no call made. One that does not answer is listed as `unreachable` with the error, and is left as it is for the
 call that reaches it. The agent calls it after editing `~/.mcp.json`.
 
+### Interactive approvals and elicitations
+
+An MCP server can ask the person before or during a tool call with `elicitation/create` (form mode). The harness
+announces `elicitation: { form: {} }`, and when a server asks for app access with a consent form the approval card can
+answer (an empty consent form, a choice offering `once`/`session`/`always`, a persistence boolean, or similar), T3 shows
+its **App access approval** card in the thread of the calling tool call, in the run that made it: the app name comes from
+the server's `_meta` (or the server's name), and the buttons offer Cancel, Decline, Always allow this session and/or
+Always allow when the form offers them, and Approve. The person's answer is returned to the server as the MCP
+`elicitation/create` response, including `_meta.persist` (`session` or `always`) for persistence choices; an
+`acceptForSession` answer is remembered for that thread while the harness runs and the server's configuration stays
+the same, so later calls in the thread do not ask again. To keep the card across a restart, the tool call parks on it
+(holding no process) and runs again after the answer.
+
+URL elicitations and forms an approval card cannot answer (such as one requiring free text) are cancelled and logged,
+as T3 Code does.
+
 ### OAuth
 
 A server with no `Authorization` header signs in by OAuth when it answers 401, as in Claude Code. `mcp`'s status shows

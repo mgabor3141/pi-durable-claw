@@ -17,6 +17,7 @@ import {
 import type { ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import { abortable } from "@mgabor3141/pi-durable-t3";
 import { type Schema } from "@earendil-works/pi-schema";
+import type { McpElicitationInteraction } from "./elicitations.ts";
 
 /** Provider tool names are limited to 64 characters of `[A-Za-z0-9_-]`. */
 const MAX_TOOL_NAME_LENGTH = 64;
@@ -178,7 +179,7 @@ export interface McpToolOptions {
 	readonly name: string;
 	readonly timeoutMs: number;
 	/** Call the tool on its server (`McpManager.callTool`, which connects when needed). */
-	readonly call: (args: Record<string, unknown>, options: McpRequestOptions) => Promise<CallToolResult>;
+	readonly call: (args: Record<string, unknown>, options: McpRequestOptions, interaction?: McpElicitationInteraction) => Promise<CallToolResult>;
 }
 
 /** One MCP tool as a pi-durable registration, called from scripts. */
@@ -196,9 +197,19 @@ export function createMcpToolRegistration(options: McpToolOptions): ToolRegistra
 		callers: ["tools"],
 		deferred: true,
 		replay: "unsafe",
-		async execute(args, _api, context) {
-			const result = await options.call((args ?? {}) as Record<string, unknown>, { timeoutMs: options.timeoutMs, signal: context.abortSignal });
-			return convertMcpResult(server, tool.name, result);
+		async execute(args, api, context) {
+			const interaction: McpElicitationInteraction | undefined =
+				api?.conversationId === undefined
+					? undefined
+					: { server, conversationId: Number(api.conversationId), api: api as never, context };
+			try {
+				const result = await options.call((args ?? {}) as Record<string, unknown>, { timeoutMs: options.timeoutMs, signal: context.abortSignal }, interaction);
+				if (interaction?.park !== undefined) return interaction.park as never;
+				return convertMcpResult(server, tool.name, result);
+			} catch (error) {
+				if (interaction?.park !== undefined) return interaction.park as never;
+				throw error;
+			}
 		},
 	});
 }

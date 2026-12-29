@@ -152,6 +152,8 @@ async function main(): Promise<void> {
 
 	// The harness's secrets, beside its data and outside `durable.db` (`secrets.ts`).
 	const secrets = new SecretStore(join(root, "secrets.json"));
+	// Filled in once the bridge is attached (below); the harness's own tools read it at each call.
+	const late: HarnessLate = {};
 	// The agent's own MCP configuration, `~/.mcp.json` in the workspace: it adds and edits servers itself; an edit is
 	// picked up before its next request, and a broken entry is reported in its prompt, not fatal.
 	// OAuth sign-ins come back to this host: the user's browser reaches it already (`mcp/oauth.ts`).
@@ -162,6 +164,8 @@ async function main(): Promise<void> {
 		secrets,
 		oauth,
 		wrapTool: (tool) => withSecrets(tool, secrets, log),
+		// MCP servers' approval elicitations show T3's App access approval card in the calling thread.
+		approvals: () => late.bridge,
 	});
 	// Nothing waits on the reconnects: a rejection must not become an unhandled one, which ends the process.
 	secrets.subscribe(() => void mcp.secretsChanged().catch((error: unknown) => log.warn("MCP reconnect after a secrets change failed", { error: String(error) })));
@@ -227,8 +231,6 @@ async function main(): Promise<void> {
 				...(setting(process.env, "DICTATION_MODEL") === undefined ? {} : { model: setting(process.env, "DICTATION_MODEL") }),
 			};
 	if (dictation === undefined) log.info("dictation off: DICTATION_URL is not set");
-	// Filled in once the bridge is attached (below); the harness's own tools read it at each call.
-	const late: HarnessLate = {};
 	// Other machines the agent adds and the user approves; their keys and host keys stay here (`machines.ts`).
 	// A machine's gate woken at startup, before the bridge is attached, waits for it (`machines.ts`).
 	const bridgeAttached = Promise.withResolvers<MachinesBridge>();

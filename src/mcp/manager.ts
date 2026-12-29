@@ -13,6 +13,7 @@
  * ended no longer accepts it: the call (or the `mcp` tool's status) that finds out connects again (`refusedBy`).
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { CallToolResult, McpRequestOptions, McpTransport, Tool as McpTool } from "@earendil-works/pi-mcp";
 import { McpClient, McpError, McpSessionExpiredError, StreamableHttpTransport } from "@earendil-works/pi-mcp";
 import {
@@ -36,7 +37,20 @@ import {
 import { MCP_PARAMETERS, MCP_TOOL_DESCRIPTION, mcpNeedsSecrets, mcpNeedsSignIn } from "../prompts.ts";
 import { type McpOAuth, needsSignIn, usesOAuth } from "./oauth.ts";
 import { defineTool } from "@earendil-works/pi-durable";
+import type { T3Attachment } from "@mgabor3141/pi-durable-t3";
 import { abortable } from "@mgabor3141/pi-durable-t3";
+import {
+	acceptanceSupported,
+	describeMcpElicitation,
+	elicitationCardKey,
+	elicitationMessage,
+	elicitationMode,
+	sessionGrantKey,
+	toMcpElicitationResponse,
+	type McpElicitationInteraction,
+	type McpElicitationParams,
+	type McpElicitationResponse,
+} from "./elicitations.ts";
 import { mcpServersSection, type McpServerSummary } from "./section.ts";
 import { createMcpToolName, createMcpToolRegistration } from "./tools.ts";
 import { arr, int, opt, type Static, str, union } from "@earendil-works/pi-schema";
@@ -48,6 +62,9 @@ export interface McpLogger {
 }
 
 export type McpTransportFactory = (server: McpServerEntry, config: McpServerConfig) => McpTransport;
+
+/** The bridge parts an MCP server's interactive elicitation asks on: the calling thread and its approval card. */
+export type McpApprovalHost = Pick<T3Attachment, "threadOf" | "requestApproval">;
 
 export interface McpManagerOptions {
 	/** The agent's `~/.mcp.json` (or, in tests, a local file): read at start and again whenever it changes. */
@@ -64,6 +81,8 @@ export interface McpManagerOptions {
 	readonly retryDelaysMs?: readonly number[];
 	/** Applied to every tool registration the manager installs (the harness resolves and scrubs secrets with it). */
 	readonly wrapTool?: (tool: ToolRegistration) => ToolRegistration;
+	/** The T3 bridge, when attached: an MCP elicitation asking for app access shows T3's approval card in the calling thread. */
+	readonly approvals?: () => McpApprovalHost | undefined;
 }
 
 type McpState = {
@@ -83,6 +102,8 @@ type McpState = {
 	needsSignIn?: boolean;
 	/** The per-server extension installed in the registry. */
 	extension?: Extension;
+	/** Session-scoped MCP elicitation approvals given in a thread (`acceptForSession`), by thread and request. */
+	sessionGrants: Set<string>;
 };
 
 // Longer than the 10 s pi-mcp waits for `server/discover` after a refused `initialize`, so the server's own reason is
@@ -111,6 +132,8 @@ function enabled(config: McpServerConfig): boolean {
 export class McpManager {
 	readonly options: McpManagerOptions;
 	private readonly states = new Map<string, McpState>();
+	private readonly interactionContext = new AsyncLocalStorage<McpElicitationInteraction>();
+	private readonly activeInteractions = new Map<McpState, McpElicitationInteraction[]>();
 	private registry?: Registry;
 	private loaded = false;
 	private closed = false;
@@ -271,7 +294,7 @@ export class McpManager {
 		}
 		for (const entry of entries) {
 			if (this.states.has(entry.name)) continue;
-			const state: McpState = { entry, tools: [], registeredNames: [], status: "idle", retries: 0 };
+			const state: McpState = { entry, tools: [], registeredNames: [], status: "idle", retries: 0, sessionGrants: new Set() };
 			this.states.set(entry.name, state);
 			this.install(state);
 			if (this.started && enabled(entry.config)) void this.connect(entry.name);
@@ -280,6 +303,7 @@ export class McpManager {
 
 	/** A server that left the configuration: close it, stop retrying, uninstall its tools. */
 	private async drop(state: McpState): Promise<void> {
+		state.sessionGrants.clear();
 		state.dropped = true;
 		this.states.delete(state.entry.name);
 		if (state.retryTimer !== undefined) clearTimeout(state.retryTimer);
@@ -439,11 +463,13 @@ export class McpManager {
 		tool: string,
 		args: Record<string, unknown>,
 		options?: McpRequestOptions,
+		interaction?: McpElicitationInteraction,
 	): Promise<CallToolResult> {
 		for (let attempt = 1; ; attempt++) {
 			const client = await this.clientFor(server);
+			const current = this.states.get(server);
 			try {
-				return await client.callTool(tool, args, options);
+				return await this.callClient(current, client, tool, args, options, interaction);
 			} catch (error) {
 				const state = this.states.get(server);
 				if (state === undefined) throw error;
@@ -455,6 +481,101 @@ export class McpManager {
 				if (attempt > 1 || !this.refusedBy(state, client, error)) throw error;
 			}
 		}
+	}
+
+	/** One call on a connected client, in the context that routes the server's elicitations to this call's thread. */
+	private async callClient(
+		state: McpState | undefined,
+		client: McpClient,
+		tool: string,
+		args: Record<string, unknown>,
+		options: McpRequestOptions | undefined,
+		interaction: McpElicitationInteraction | undefined,
+	): Promise<CallToolResult> {
+		if (state === undefined || interaction === undefined) return client.callTool(tool, args, options);
+		const controller = new AbortController();
+		const signal = options?.signal === undefined ? controller.signal : AbortSignal.any([options.signal, controller.signal]);
+		interaction.abort = () => controller.abort();
+		const active = this.activeInteractions.get(state) ?? [];
+		active.push(interaction);
+		this.activeInteractions.set(state, active);
+		try {
+			return await this.interactionContext.run(interaction, () => client.callTool(tool, args, { ...options, signal }));
+		} finally {
+			interaction.abort = undefined;
+			const list = this.activeInteractions.get(state);
+			if (list !== undefined) {
+				const at = list.indexOf(interaction);
+				if (at >= 0) list.splice(at, 1);
+				if (list.length === 0) this.activeInteractions.delete(state);
+			}
+		}
+	}
+
+	/**
+	 * Answer an MCP `elicitation/create` request: a consent form whose options a T3 approval card can ask becomes T3's
+	 * "App access approval" card in the calling tool's thread; URL modes and forms the card cannot answer are cancelled
+	 * (and logged), as T3 Code does. The call parks on the card and reruns after the answer, so the card survives a restart.
+	 */
+	private async elicit(state: McpState, rawParams: unknown, requestContext: { readonly signal: AbortSignal }): Promise<McpElicitationResponse> {
+		const cancel = (why: string): McpElicitationResponse => {
+			this.options.logger?.warn("MCP elicitation cancelled", { server: state.entry.name, reason: why });
+			return { action: "cancel" };
+		};
+		if (typeof rawParams !== "object" || rawParams === null || Array.isArray(rawParams)) return cancel("invalid params");
+		const params = rawParams as McpElicitationParams;
+		const message = elicitationMessage(params);
+		const mode = elicitationMode(params);
+		if (message.trim() === "") return cancel("missing message");
+		if (mode !== "form") return cancel(`unsupported mode ${JSON.stringify(mode)}`);
+		if (!acceptanceSupported(params)) return cancel("form cannot be answered by an approval card");
+		if (requestContext.signal.aborted) return cancel("request aborted");
+		let active = this.interactionContext.getStore();
+		if (active?.server !== state.entry.name) active = this.activeInteractions.get(state)?.at(-1);
+		if (active === undefined) return cancel("no active tool call to ask in");
+		if (active.park !== undefined) return cancel("call already waiting on an approval");
+		const host = this.options.approvals?.();
+		if (host === undefined) return cancel("no T3 bridge to show a card on");
+		let threadId: string;
+		try {
+			const origin = host.threadOf(active.conversationId as never);
+			if (origin === undefined) return cancel("conversation is not a T3 thread");
+			threadId = origin.threadId;
+		} catch (error) {
+			return cancel(`no thread for this call: ${this.said(error)}`);
+		}
+		const acceptance = toMcpElicitationResponse(params, "accept");
+		const grant = `${threadId}\0${sessionGrantKey(params)}`;
+		if (acceptance.action === "accept" && state.sessionGrants.has(grant)) {
+			this.options.logger?.info("MCP elicitation approved for this thread", { server: state.entry.name, threadId });
+			return acceptance;
+		}
+		const described = describeMcpElicitation(params, state.entry.name);
+		let answer;
+		try {
+			answer = await host.requestApproval(
+				active.api as never,
+				{
+					key: elicitationCardKey(state.entry.name, params),
+					requestKind: "mcp-elicitation",
+					prompt: message,
+					appName: described.appName,
+					options: described.options,
+				},
+				active.context,
+			);
+		} catch (error) {
+			return cancel(`could not show an approval card: ${this.said(error)}`);
+		}
+		if ("sleep" in answer) {
+			active.park = { kind: "sleep", signals: answer.sleep.signals };
+			active.abort?.();
+			return { action: "cancel" };
+		}
+		if (answer.decision === "acceptForSession" && described.options.some((option) => option.decision === "acceptForSession")) state.sessionGrants.add(grant);
+		const response = toMcpElicitationResponse(params, answer.decision);
+		this.options.logger?.info("MCP elicitation answered", { server: state.entry.name, threadId, app: described.appName, decision: answer.decision, action: response.action });
+		return response.action === "accept" || answer.decision === "decline" || answer.decision === "cancel" ? response : { action: "cancel" };
 	}
 
 	/**
@@ -532,7 +653,10 @@ export class McpManager {
 					name: "claw",
 					version: CLIENT_VERSION,
 					requestTimeoutMs: config.timeout ?? 60_000,
+					// Form elicitations can be shown as T3's App access approval card; URL modes are cancelled, not opened.
+					capabilities: { elicitation: { form: {} } },
 				});
+				client.setRequestHandler("elicitation/create", (params, context) => this.elicit(state, params, context));
 				client.onError((error) => {
 					this.options.logger?.warn("MCP client error", { server, error: this.said(error) });
 				});
@@ -652,7 +776,7 @@ export class McpManager {
 					tool,
 					name,
 					timeoutMs: state.entry.config.timeout ?? 60_000,
-					call: (args, options) => this.callTool(state.entry.name, tool.name, args, options),
+					call: (args, options, interaction) => this.callTool(state.entry.name, tool.name, args, options, interaction),
 				})),
 			);
 		}
